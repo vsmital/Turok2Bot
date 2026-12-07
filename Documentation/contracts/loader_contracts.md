@@ -14,9 +14,7 @@
 - **Console registration:** link a static record at the list tail under the command mutex ([commands.md](../engine/commands.md)); the first tic is the place.
 - **Main-thread hook point:** `kexTurokGame` vtable slot 4 (`Tick`), once per tic in every state, on the window thread ([gameloop.md](../engine/gameloop.md)).
 
-## Open questions
-
-1. **Console output.** Our `Print` call returns, but the text is not in `kexengine.log`; whether it shows in the console is unverified.
+- **Console output:** `Print` (platform app vtable `+0x160`) shows in the console, not in `kexengine.log`.
 
 ## Superseded
 

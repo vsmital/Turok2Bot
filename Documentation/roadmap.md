@@ -5,7 +5,7 @@ Only the user accepts a milestone. A lot is done when its check has run, not whe
 | Milestone | Scope | State |
 |---|---|---|
 | M0 | Reconnaissance, repository, tools, docs | Done ([report](implementation/reports/m0_recon.md)) |
-| M1 | Loader: launcher, DLL injection, build check, hooks, our log and console command | Done except the in-map check ([report](implementation/reports/m1_loader.md)) |
+| M1 | Loader: launcher, DLL injection, build check, hooks, our log and console command | Done, awaiting acceptance ([report](implementation/reports/m1_loader.md)) |
 | M2 | One puppet bot: an extra local player driven by synthesized input, no viewport | Next |
 | M3 | Navigation: routes from the engine's pathfinder, followed by inputs | |
 | M4 | Deathmatch brain: sight, aim, fire, weapon choice, items, respawn | |
@@ -19,15 +19,15 @@ Only the user accepts a milestone. A lot is done when its check has run, not whe
 | L1 | CMake/MSVC project: `turok2bot.dll`, `turok2bot-launch.exe` | Done |
 | L2 | Launch path that survives the SteamStub | Done |
 | L3 | Build check by SHA-256 of the image; refuse unknown builds | Known build accepted; refusal path untested |
-| L4 | Vtable hook on `kexTurokGame::Tick` (inline hooks deferred until needed) | Fires every tic; in-map detection not yet observed |
-| L5 | Register a `bot` console command through the engine's command table | Dispatched with arguments; on-screen print unverified |
+| L4 | Vtable hook on `kexTurokGame::Tick` (inline hooks deferred until needed) | Done: every tic, map entry detected |
+| L5 | Register a `bot` console command through the engine's command table | Done: typed in the console, output shown there |
 
 ## M2 puppet bot
 
 | Lot | Scope | Check |
 |---|---|---|
 | P1 | Find where local player N's input is gathered each frame | `engine/input.md`, confirmed entries |
-| P2 | `addlocalplayer` from our code in a local game | Second player spawns |
+| P2 | `addlocalplayer` from our code in a local game (typed by hand it already joins a second player mid-match, no viewport) | Second player spawns a body |
 | P3 | Synthesized input for that player (walk, turn, jump, fire) | Bot walks a circle and fires |
 | P4 | Suppress its viewport and HUD | Host sees one full-screen view |
 | P5 | Bot in a private online lobby: does a remote client see it? | Second machine or account sees it move |

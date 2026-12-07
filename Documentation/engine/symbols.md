@@ -58,7 +58,7 @@ From `vendor/<build>/analysis/rtti.tsv`; see [classes.md](classes.md).
 | `mgr` (multiplayer/lobby manager pointer) | `0xc65b08` | Lazy singleton read by `0x35a340`, `0x36f460`, `0xa3ef0`; `+0x44` local slot count, `+0x48` flags, `+0x4c` state, `+0x110` lobby driver | candidate |
 | `g_cmdSystem` | `0xb96e08` | `void *` to the command system (`0xc87a70`); head `+0x10040`, tail `+0x10048`, argc `+0x28`, argv `+0x2c` | confirmed (run: pointer = base+`0xc87a70`; `bot` linked at the tail and dispatched) |
 | Platform mutex object / command mutex handle | `0xb05fb8` / `0xc66630` | vtable `+0x50` create, `+0x58` lock(obj, h, 0), `+0x60` unlock(obj, h); same sequence in `Cmd_Argc` | confirmed (our link took and released it, no deadlock) |
-| Platform app object (`kexPlatformAppSDLWindows`) | `0xb05ec0` | vtable `+0x160` `Print(this, const char *)`, `+0x168` `PrintColor`, `+0x170` `Warning`; `help` calls `+0x160` | candidate (our call returned; on-screen text not yet seen) |
+| Platform app object (`kexPlatformAppSDLWindows`) | `0xb05ec0` | vtable `+0x160` `Print(this, const char *)`, `+0x168` `PrintColor`, `+0x170` `Warning`; `help` calls `+0x160` | confirmed (`bot` output shown in the console, 2026-12-07) |
 | `g_engine` (`kexEngineLocal`) | `.data` `0xb96470` | ctor `0x7b9a0` stores vtable `0x842e78` | candidate |
 | `g_game` (`kexTurokGame`) | `.data` `0xba3ae0` | ctor `0x240eb0` stores vtable `0x89c7f8` | candidate |
 | `g_game.curLoop` | `.data` `0xbb7cb8` (`game+0x141d8`) | `SetGameLoop` writes, Tick reads | confirmed (read each tic by our hook) |

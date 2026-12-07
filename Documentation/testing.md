@@ -23,4 +23,6 @@ Each run states the build (`vendor/current`), the scenario, and keeps:
 - our log, `%LOCALAPPDATA%\turok2bot\turok2bot.log`;
 - a screenshot when the result is visual.
 
+Reach a map without cheats: Multiplayer > (Continue) > New Lobby > `local` > Start Game. The game window may start hidden behind others; restore it before driving it.
+
 Results go into the milestone's report under `implementation/reports/`. The `game-runner` subagent follows this procedure.

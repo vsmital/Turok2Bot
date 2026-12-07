@@ -19,5 +19,5 @@ Build 22373491 (game 3.0.1). Static analysis only; the game was not started.
 
 ## Not done
 
-- Nothing was run in game: the launch path through the SteamStub, the console, and `addlocalplayer` in a network game are all untested ([loader open questions](../../contracts/loader_contracts.md#open-questions)).
+- Nothing was run in game: the launch path through the SteamStub, the console, and `addlocalplayer` in a network game are all untested ([loader open questions](../../contracts/loader_contracts.md#answered-2026-12-07)).
 - Disassembly came later the same day: capstone (`disasm.py`) and Ghidra headless (`ghidra.py`).

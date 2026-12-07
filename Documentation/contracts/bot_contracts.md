@@ -11,7 +11,7 @@
 ## Open questions
 
 1. `MAX_LOCALPLAYERS` value, and whether it bounds bots per host below `sv_maxplayers`.
-2. Whether extra local players can join a hosted LAN or online game, or only split-screen sessions. If not, the fallback is fake network clients (roadmap M2 P5).
+2. Whether extra local players can join a hosted LAN or online game. In an offline `local` lobby, `addlocalplayer` mid-match joins one with no sign-in prompt and no new viewport (2026-12-07); whether it spawns, and the LAN/online case, are open. If they cannot join hosted games, the fallback is fake network clients (roadmap M2 P5).
 3. Where each local player's input is read per frame, and in what form (SDL gamepad state, bound actions, a command struct).
 4. Whether the pathfinder answers point-to-point queries for an arbitrary actor, or only through an AI component.
 5. Bot names and skins: what the lobby and scoreboard show for a local player without a profile.
