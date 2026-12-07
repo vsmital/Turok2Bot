@@ -16,7 +16,7 @@ turok2bot adds multiplayer bots to Nightdive's remaster of Turok 2: Seeds of Evi
 
 | Path | What |
 |---|---|
-| `tools/` | Python (stdlib only) analysis tools: `vendor.py`, `peinfo.py`, `rtti.py`, `strings.py`, `xref.py`, `commands.py`, `check-docs.py`; `pe.py` is their shared PE reader |
+| `tools/` | Python analysis tools: `vendor.py`, `peinfo.py`, `rtti.py`, `strings.py`, `xref.py`, `commands.py`, `disasm.py` (capstone), `ghidra.py` (headless Ghidra; its Jython scripts in `tools/ghidra/`), `check-docs.py`; `pe.py` is their shared PE reader |
 | `out/` | Run outputs (gitignored): `out/runs/<time>-<scenario>/` holds a run's copied logs |
 | `Documentation/` | Index in `readme.md`; `engine/` holds every reverse-engineered fact, `contracts/` the decisions, `implementation/reports/` dated results |
 | `.claude/agents/` | Subagents: `re-analyst` (answers one engine question with evidence), `game-runner` (runs one in-game scenario, returns a summary) |
@@ -31,10 +31,13 @@ python tools/peinfo.py $B/Turok2.exe         # identity, sections, imports
 python tools/xref.py $B/Turok2.exe -s 'regex'   # code and data references to matching strings
 python tools/xref.py $B/Turok2.exe 0x35a340      # references to an RVA
 grep kexPuppet $B/analysis/rtti.tsv          # class -> vtable, bases
+python tools/disasm.py $B/Turok2.exe 0x35a340    # capstone, targets annotated (fast)
+python tools/ghidra.py import                # once per build: Ghidra project in $B/ghidra/ (about an hour)
+python tools/ghidra.py decompile 0x35a340 0xa3ef0 -o out/dec.c   # pseudo-C (~30 s JVM start per call)
 python tools/check-docs.py                   # relative links and paths in the docs
 ```
 
-Builds use MSVC 14.44 from VS 2022 Build Tools (CMake and Ninja ship with it); there is no MinGW or WSL on this machine.
+Builds use MSVC 14.44 from VS 2022 Build Tools (CMake and Ninja ship with it); there is no MinGW or WSL on this machine. Ghidra 10.2.2 is in `D:/Programs/` (Java 17); `ghidra.py` runs it with a 6 GB heap and leaves its install untouched. Batch several RVAs into one `decompile` call.
 
 ## Rules
 
@@ -43,7 +46,8 @@ Builds use MSVC 14.44 from VS 2022 Build Tools (CMake and Ninja ship with it); t
 - **Never guess the ABI.** Every offset, prototype and struct layout comes from disassembly or a recorded runtime observation, and goes into [Documentation/engine/symbols.md](Documentation/engine/symbols.md) with its evidence and status (`confirmed` or `candidate`). Code uses only confirmed entries; anything else is an open question.
 - Addresses are RVAs of one build (`vendor/current`, recorded in [binary.md](Documentation/engine/binary.md)). The DLL refuses to hook a build whose SHA-256 it does not know. A new build means re-deriving every entry, preferably by byte signature.
 - `.text` is plaintext on disk: the SteamStub `.bind` section only wraps the entry point. Analyse the file directly; never ship or commit an unwrapped exe.
-- `xref.py` is a byte scan, not a disassembler: confirm each hit in a disassembly before recording it.
+- `xref.py` is a byte scan, not a disassembler: confirm each hit with `disasm.py` or Ghidra before recording it.
+- Ghidra's names come from RTTI and its own guesses; a decompiled prototype is a hypothesis until the call sites agree with it.
 - Console commands sit in static 32-byte records `{name, 0, handler, ...}` in `.data`; find a command's handler with `xref.py -s '^name$'` and read the slot two qwords later.
 - RTTI exists only for polymorphic classes: `kexPlayer` has none, `kexPuppet` (the player's actor) does.
 

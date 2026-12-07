@@ -15,9 +15,9 @@ Build 22373491 (game 3.0.1). Static analysis only; the game was not started.
 
 ## Tools written
 
-`tools/vendor.py`, `peinfo.py`, `rtti.py`, `strings.py`, `xref.py`, `commands.py`, `check-docs.py`.
+`tools/vendor.py`, `peinfo.py`, `rtti.py`, `strings.py`, `xref.py`, `commands.py`, `disasm.py`, `ghidra.py`, `check-docs.py`.
 
 ## Not done
 
 - Nothing was run in game: the launch path through the SteamStub, the console, and `addlocalplayer` in a network game are all untested ([loader open questions](../../contracts/loader_contracts.md#open-questions)).
-- No disassembler is installed; `xref.py` hits are byte-scan candidates.
+- Disassembly came later the same day: capstone (`disasm.py`) and Ghidra headless (`ghidra.py`).

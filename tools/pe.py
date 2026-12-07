@@ -76,6 +76,35 @@ class PE:
             out.append(struct.unpack('<III', self.bytes(rva + 12 * i, 12)))
         return out
 
+    def function_extent(self, rva):
+        """(begin, end) of the function holding rva, joining chained-unwind fragments."""
+        funcs = self.functions()
+        idx = {f[0]: i for i, f in enumerate(funcs)}
+        k = next((i for i, f in enumerate(funcs) if f[0] <= rva < f[1]), None)
+        if k is None:
+            return None
+
+        def chained(i):
+            b = self.bytes(funcs[i][2] & ~1, 4)
+            return b is not None and (b[0] >> 3) & 0x4
+
+        def parent(i):
+            u = funcs[i][2] & ~1
+            n = self.bytes(u, 4)[2]
+            return idx.get(self.u32(u + 4 + 2 * ((n + 1) & ~1)))
+
+        seen = set()
+        while chained(k) and k not in seen:
+            seen.add(k)
+            p = parent(k)
+            if p is None:
+                break
+            k = p
+        begin, end = funcs[k][0], funcs[k][1]
+        while end in idx and chained(idx[end]):
+            end = funcs[idx[end]][1]
+        return begin, end
+
     def imports(self):
         """{dll: [(name, iat_rva)]}"""
         rva, _ = self.dirs[1]
