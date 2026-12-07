@@ -5,8 +5,8 @@ Only the user accepts a milestone. A lot is done when its check has run, not whe
 | Milestone | Scope | State |
 |---|---|---|
 | M0 | Reconnaissance, repository, tools, docs | Done ([report](implementation/reports/m0_recon.md)) |
-| M1 | Loader: launcher, DLL injection, build check, hooks, our log and console command | Next |
-| M2 | One puppet bot: an extra local player driven by synthesized input, no viewport | |
+| M1 | Loader: launcher, DLL injection, build check, hooks, our log and console command | Done except the in-map check ([report](implementation/reports/m1_loader.md)) |
+| M2 | One puppet bot: an extra local player driven by synthesized input, no viewport | Next |
 | M3 | Navigation: routes from the engine's pathfinder, followed by inputs | |
 | M4 | Deathmatch brain: sight, aim, fire, weapon choice, items, respawn | |
 | M5 | Other modes (TDM, Frag Tag, LMS, InstaRok, Raptor-Fest), map rotation, skill levels | |
@@ -16,11 +16,11 @@ Only the user accepts a milestone. A lot is done when its check has run, not whe
 
 | Lot | Scope | Check |
 |---|---|---|
-| L1 | CMake/MSVC project: `turok2bot.dll`, `turok2bot-launch.exe` | Builds |
-| L2 | Launch path that survives the SteamStub (see the [loader contract](contracts/loader_contracts.md) open questions) | DLL loaded, log file written |
-| L3 | Build check by SHA-256 of the image; refuse unknown builds | Wrong hash refuses cleanly |
-| L4 | Inline hook library (MinHook-style, own code or MIT/BSD) on one confirmed function | Hook fires, game unaffected |
-| L5 | Register a `bot` console command through the engine's command table | `bot` prints in the console |
+| L1 | CMake/MSVC project: `turok2bot.dll`, `turok2bot-launch.exe` | Done |
+| L2 | Launch path that survives the SteamStub | Done |
+| L3 | Build check by SHA-256 of the image; refuse unknown builds | Known build accepted; refusal path untested |
+| L4 | Vtable hook on `kexTurokGame::Tick` (inline hooks deferred until needed) | Fires every tic; in-map detection not yet observed |
+| L5 | Register a `bot` console command through the engine's command table | Dispatched with arguments; on-screen print unverified |
 
 ## M2 puppet bot
 

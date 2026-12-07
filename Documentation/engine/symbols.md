@@ -17,6 +17,24 @@ Build 22373491 ([binary.md](binary.md)). RVAs; add the module base at run time. 
 | `Cmd_Run` | `0x151160` | Walks the list, case-insensitive match, calls `[rec+0x10]` | candidate |
 | `Cmd_ExecuteText` | `0x1525b0` | `void(void *, const char *text, int source, void *, void *filter)`; `help` calls it with `listcmds`, 0, filter 0 | confirmed (our self-test ran `bot`) |
 | `Cmd_AddCommand` (specialised to `listRuntimeClasses`) | `0x152ed0` | Strings `Cmd_AddCommand: {} already defined`; unusable for other names | candidate |
+| `kexPlatformApp::Main` | `0x188500` | Its signature string; app vtable slot 14 (`0x887378`) | candidate |
+| `kexEngineLocal::Run` (frame loop) | `0x7f3c0` | `kexEngineLocal` vtable `0x842e78` slot 3; called from Main | candidate |
+| `Engine_RunTics(engine, tics)` | `0x7cc30` | Calls `0x7c850` `tics` times, then `game->vfunc[6]` | candidate |
+| `Engine_Tic` | `0x7c850` | `call [vptr(0xba3ae0)+0x20]` | candidate |
+| `Engine_DispatchEvents` | `0x7c1e0` | Pending events -> `game->vfunc[9]` | candidate |
+| `kexTurokGame::Tick` | `0x247700` | vtable `0x89c7f8` slot 4; calls `loop->vfunc[4]` or `[7]` | confirmed (our vtable hook ran every tic on the game window thread, ~64 tics/s, 2026-12-07) |
+| `kexTurokGame::Draw` | `0x2480f0` | slot 6; calls `loop->vfunc[6]` | candidate |
+| `kexTurokGame::SetGameLoop` | `0x247290` | Writes `game+0x141d8`; `new`s each loop class by state | candidate |
+| `kexPlayLoop::Start` | `0x280500` | `kexPlayLoop` vtable `0x89f848` slot 2; `playLoop.cpp` asserts | candidate |
+| `kexPlayLoop::Stop` | `0x2809d0` | slot 3 | candidate |
+| `kexPlayLoop::Tick` | `0x281710` | slot 4 | candidate |
+| `kexPlayLoop::Draw` | `0x280c40` | slot 6; asserts `GS_LEVEL` | candidate |
+| `kexPlayLoop::PausedTick` | `0x281b00` | slot 7 | candidate |
+| `kexPlayLoop::Responder` | `0x281b10` | slot 9 | candidate |
+| `GetLog` | `0x158900` | Lazily builds `kexLogImpl` at `0xc97be0` | candidate |
+| `kexLogImpl::Log` | `0x1585d0` | vtable `0x883f80` slot 4; `Logging Initialized` | candidate |
+| `kexPlatformApp::Print` | `0x1849d0` | vtable slot 44 (`+0x160`); takes a finished string | candidate |
+| `Cmd_map` (handler of `map`) | `0x252c90` | Usage `map <filename> <difficulty (optional)>`; refuses in netgames; sets the cheats flag (`[*0xb55008+8] |= 1`, "All achievements will be disabled") | candidate |
 | `LocalPlayer` accessors asserting `localnum < MAX_LOCALPLAYERS` | `0x2460b0`, `0x2461b0`, `0x2462a0`, `0x246330`, `0x246590`, `0x246680` | `xref.py` LEA hits on the assert string `0x89b920` | candidate |
 
 Names in this table are ours unless a string in the binary gives them.
@@ -41,6 +59,13 @@ From `vendor/<build>/analysis/rtti.tsv`; see [classes.md](classes.md).
 | `g_cmdSystem` | `0xb96e08` | `void *` to the command system (`0xc87a70`); head `+0x10040`, tail `+0x10048`, argc `+0x28`, argv `+0x2c` | confirmed (run: pointer = base+`0xc87a70`; `bot` linked at the tail and dispatched) |
 | Platform mutex object / command mutex handle | `0xb05fb8` / `0xc66630` | vtable `+0x50` create, `+0x58` lock(obj, h, 0), `+0x60` unlock(obj, h); same sequence in `Cmd_Argc` | confirmed (our link took and released it, no deadlock) |
 | Platform app object (`kexPlatformAppSDLWindows`) | `0xb05ec0` | vtable `+0x160` `Print(this, const char *)`, `+0x168` `PrintColor`, `+0x170` `Warning`; `help` calls `+0x160` | candidate (our call returned; on-screen text not yet seen) |
+| `g_engine` (`kexEngineLocal`) | `.data` `0xb96470` | ctor `0x7b9a0` stores vtable `0x842e78` | candidate |
+| `g_game` (`kexTurokGame`) | `.data` `0xba3ae0` | ctor `0x240eb0` stores vtable `0x89c7f8` | candidate |
+| `g_game.curLoop` | `.data` `0xbb7cb8` (`game+0x141d8`) | `SetGameLoop` writes, Tick reads | confirmed (read each tic by our hook) |
+| `g_game.paused` | `.data` `0xbb7c08` (`game+0x14128`) | Set when the in-game menu opens; selects slot 7 | candidate |
+| `g_app` (`kexPlatformAppSDLWindows`) | `.data` `0xb05ec0` | atexit dtor `0x80acd0` restores `kexPlatformApp` vtable | candidate |
+| `kexPlayLoop` vtable slot 4 | `.rdata` `0x89f868` | holds `0x281710` | candidate |
+| `kexTurokGame` vtable slot 4 | `.rdata` `0x89c818` | holds `0x247700` | confirmed (hooked) |
 | `user_svc` (local user/sign-in service pointer) | `0xb55000` | Vtable calls `+0x18` busy(slot), `+0x20` signed-in(slot), `+0x50` sign-in(slot), `+0x68` pump; set at run time | candidate |
 
 ## Structures

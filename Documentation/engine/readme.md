@@ -8,6 +8,7 @@ Reverse-engineered facts about `Turok2.exe`, one topic per file. Addresses and t
 | [symbols.md](symbols.md) | Every address, offset and prototype, with evidence and status |
 | [classes.md](classes.md) | Class hierarchy from RTTI: actors, game modes, components |
 | [commands.md](commands.md) | Console command table and notable commands |
+| [gameloop.md](gameloop.md) | Frame loop, `kexGameLoop` states, per-frame hook points, logging |
 | [formats.md](formats.md) | `game.kpf`, scripts, defs, levels, map rotations |
 
 Topic files still to come, as the [roadmap](../roadmap.md) reaches them: `input.md` (per-player input), `players.md` (local players, split-screen, `kexPlayer`/`kexPuppet`), `ai.md` (`kexEnemyAIComponent`, pathfinder, regions), `network.md` (game modes, replication, lobbies).

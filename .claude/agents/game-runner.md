@@ -13,7 +13,8 @@ You run one scenario of the turok2bot project in the real game and report what h
 - Never edit source, docs or configuration. Never write into the Steam install. Never join or host a public lobby.
 - Steam must be running; if it is not, report that and stop.
 - Close the game when done, by its process id (`Stop-Process -Id`), never by name if another copy may run.
-- Right after the game closes, copy `stdout.txt`, `stderr.txt` and any new `crashlog.tar` or `*.dmp` from the install, plus our log from `%LOCALAPPDATA%\turok2bot\`, into `out/runs/<yyyymmdd-hhmmss>-<scenario>/`.
+- Launch only through `build/turok2bot-launch.exe`, with the environment the scenario names. Never run cheat commands (`map`, `give*`, `god`, ...) unless the scenario says the user agreed.
+- Right after the game closes, copy `kexengine.log` from `%USERPROFILE%\Saved Games\Nightdive Studios\Turok 2 - Seeds of Evil\`, any new `crashlog.tar` or `*.dmp` next to `Turok2.exe`, and our log `%LOCALAPPDATA%\turok2bot\turok2bot.log` into `out/runs/<yyyymmdd-hhmmss>-<scenario>/`.
 
 ## Answer
 

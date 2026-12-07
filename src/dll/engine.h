@@ -11,6 +11,10 @@
 #define RVA_CMD_MUTEX_HANDLE 0xc66630u
 #define RVA_CMD_EXECUTE_TEXT 0x1525b0u /* void (void *, const char *text, int source, void *, void *filter) */
 #define RVA_PLATFORM_APP 0xb05ec0u /* object; vtable +0x160 Print(this, const char *) */
+#define RVA_VT_TUROKGAME 0x89c7f8u /* kexTurokGame vtable */
+#define VT_TUROKGAME_TICK 4 /* void (kexTurokGame *), once per tic in every state */
+#define RVA_VT_PLAYLOOP 0x89f848u /* kexPlayLoop vtable: the current loop while a map runs */
+#define GAME_CUR_LOOP 0x141d8u /* kexGameLoop * in kexTurokGame */
 
 typedef struct t2b_cmd {
 	const char *name;
