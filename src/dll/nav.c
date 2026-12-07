@@ -326,6 +326,8 @@ static int can_step(const uint8_t *a, int e, const uint8_t *b)
 		mx = (vert(a, e)[0] + vert(a, (e + 1) % 3)[0]) / 2.0f;
 		my = (vert(a, e)[1] + vert(a, (e + 1) % 3)[1]) / 2.0f;
 		rise = floor_at(b, mx, my) - (steep(a) ? max_z(a) : floor_at(a, mx, my));
+		/* No point of b lies higher than its top vertex, none of a lower than its bottom one. */
+		rise = fminf(rise, max_z(b) - min_z(a));
 	}
 	g_why = "too high";
 	return rise <= MAX_STEP ? 1 : rise <= JUMP_STEP ? 2 : 0;
