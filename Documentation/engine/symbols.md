@@ -55,6 +55,26 @@ Build 22373491 ([binary.md](binary.md)). RVAs; add the module base at run time. 
 | `kexEnemyAIComponent` move-to-target | `0x2ef8d0` | `enemyAITarget.cpp`; calls FindPath, writes `ai+0x1bd8` z and `ai+0x1bdc` yaw = `atan2f(dx, dy)` (`0x7c26e0`) | candidate |
 | `kexEnemyAIComponent` steering | `0x2f0ab0` | Reads `ai+0x1a70` (result point) or `ai+0x1bdc`; turns through `0x2db180` (writes owner `+0x38`) | candidate |
 | `kexEnemyAIComponent` ctor / dtor | `0x2d20f0` / `0x2d23e0` | Store vtable `0x8a7188` | candidate |
+| `kexGameObject` ctor | `0x25aaa0` | Stores vtable `0x89cfa8`; links `obj+8` at the tail of the list at `0xbb7bf0`, `obj+0x18` = obj, `+0x64` = id from counter `0xc68338` | candidate |
+| `kexActor::GetComponent(actor, classInfo)` (vtable `+0xc8`) | `0x2220b0` | Scans `+0x170`[`+0x17c`], walks each class info's `+0x20` chain comparing `+8` | candidate |
+| `kexActor::AddComponent(actor, classInfo)` (vtable `+0xd8`) | `0x222690` | Its error strings; attaches through `0x2224b0`, which fills the typed slots `+0x188`..`+0x1c8` by class id | candidate |
+| `kexPlatformComponent` factory / ctor | `0x30f370` / `0x30dae0` | Allocates 0x140 with `platformComponent.cpp`; ctor stores vtable `0x8a98f8` | candidate |
+| `kexPlatformComponent` tick (slot 6) | `0x30fdd0` | Calls sink state `0x310000` and move `0x3104f0`; clears flag 0x2 when no riders | candidate |
+| `Platform_Move` | `0x3104f0` | `m_pOwner->WorldComponent()` assert; base `+0xd8` + progress·(horiz, `vertDist`); type 0 → `0x30f1e0`/`0x30f2e0`; moves riders | candidate |
+| `Platform_SetRegionHeight(region, z, set)` | `0x30f1e0` | Writes vertex `z` of same-set regions, recursing over `+0xb8`/`+0xc0`/`+0xc8` | candidate |
+| `Platform_RecalcPlanes(region)` | `0x30f2e0` | Floods flag-0x2000 regions (mark 0x400) calling `Region_CalcFloorPlane` | candidate |
+| `Region_CalcFloorPlane(region)` | `0x2b23e0` | Cross product of the 3 vertices into `+0x100..+0x10c`; also called by the region loader | candidate |
+| `Platform_Init` (slot 8) | `0x311640` | `+0xd0` = `startOffset`, `+0xd8` = owner origin, `+0xfc` = owner yaw | candidate |
+| `Platform_BeginPlay` (slot 14) | `0x311710` | Registers `MODE_*` delegates and `OnTrigger`/`OnPostBeginLevel` on the owner; sets mode 0 | candidate |
+| `Platform_OnTrigger` | `0x311280` | Switch on owner `+0x8c` (1..8); `ModeStateComponent()` assert | candidate |
+| `Platform_DropRiders` (slot 10) | `0x30fb30` | `pActor->WorldComponent()` assert; clears riders' `WCF_ON_PLATFORM` and `wc+0xc8` | candidate |
+| `Platform_LocalBox` / `Platform_WorldBox` / `Platform_TopZ` | `0x312500` / `0x312880` / `0x312bd0` | `collisionType` switch; yaw + π rotation; `pRegion != nullptr` asserts | candidate |
+| Platform mode delegates | `0x312180`, `0x3121a0`, `0x312220`, `0x312260`, `0x3122f0`, `0x312310`, `0x312390`, `0x3123d0` | Named `MODE_SetupTrigDelay`, `TrigDelayTick`, `SetupTrigger`, `TriggerTick`, `SetupReturnDelay`, `ReturnDelayTick`, `SetupReturn`, `ReturnTick` in `0x311710` | candidate |
+| `ModeState_SetMode(ms, mode, force)` | `0x308530` | `ms+0x7c` = mode, `+0x80` = previous, `+0x90` = 0 | candidate |
+| `ModeState_Tick` (slot 6) | `0x307bb0` | `ms+0x90` += 0.25, then the mode's tick delegate | candidate |
+| `WorldComponent_PostMove(wc, result, move, clip)` | `0x32a7b0` | `worldComponent.cpp`; only store of `WCF_ON_PLATFORM` (`0x32ac0e`); links riders into platform `+0x110` | candidate |
+| `WorldComponent_ClearPlatform(wc)` | `0x32a000` | Clears bit 4, releases `wc+0xc8`, unlinks `wc+0x88` | candidate |
+| `WorldComponent_Link(wc)` | `0x32a2a0` | Links `wc+0xa0` into `g_world+8`'s tree by the actor's box | candidate |
 
 Names in this table are ours unless a string in the binary gives them.
 
@@ -68,6 +88,9 @@ From `vendor/<build>/analysis/rtti.tsv`; see [classes.md](classes.md).
 | `kexPuppet` | `0x8b38f0` | 36 | confirmed (RTTI) |
 | `kexEnemyAIComponent` | `0x8a7188` | 20 | confirmed (RTTI) |
 | `kexPathComponent` | `0x8a9560` | 21 | confirmed (RTTI) |
+| `kexPlatformComponent` | `0x8a98f8` | 20 | confirmed (RTTI) |
+| `kexActor` | `0x898d58` | 36 | confirmed (RTTI) |
+| `kexModeStateComponent` | `0x8a8fd8` | 21 | confirmed (RTTI) |
 | `kexGameModeDM` | `0x8ab210` | 40 | confirmed (RTTI) |
 
 ## Data
@@ -87,6 +110,8 @@ From `vendor/<build>/analysis/rtti.tsv`; see [classes.md](classes.md).
 | `kexTurokGame` vtable slot 4 | `.rdata` `0x89c818` | holds `0x247700` | confirmed (hooked) |
 | `user_svc` (local user/sign-in service pointer) | `0xb55000` | Vtable calls `+0x18` busy(slot), `+0x20` signed-in(slot), `+0x50` sign-in(slot), `+0x68` pump; set at run time | candidate |
 | `g_world` (`kexWorldLocal`, static) | `.data` `0xb145a0` | Holds vtable `0x8a4fb0` in the file; regions `+0x68` (`0xb14608`), count `+0x74` (`0xb14614`), region sets `+0x50`, vertices `+0x38`, node tree `+0xd0` | candidate |
+| Game object list head | `.data` `0xbb7bf0` | `{next, prev}`; node at `obj+8`, `node[2]` = obj; walked by `0x245920`, `0x30fdd0`, `0x20e400` ([ai.md](ai.md#finding-them)) | candidate |
+| Class info `kexActor` / `kexPlatformComponent` | `.data` `0xb0b4b0` / `0xb14a40` | `{factory, id (run time), name, 0, parent}`; returned by vtable slot 0 (`0x220b60`, `0x30f360`) | candidate |
 | Region flag names (editor table) | `.data` `0x9f3fb0` | 32-byte records `{u32 category, char *name, u32 bit, u32 word}`; word 1 = set `+0`, word 6 = set `+4` (category 0x1xx) / `+6` (0x2xx); [ai.md](ai.md#region-and-set-flags) | candidate |
 
 ## Structures
@@ -98,4 +123,6 @@ Record a layout as a table of offset, size, type, meaning and evidence per field
 | Pathfinder (`m_pathFindStat` owner) | 0x1af0 | [ai.md](ai.md#route-search) | AI fields resume at `+0x1bd8` = `0xe8 + 0x1af0`; crossing state `+0x19d8` spans 0x118 (`0x210c50`) | candidate |
 | Region | 0x188 | [ai.md](ai.md#regions) | Region loader `0x2b3250`; index = `(r - *0xb14608) / 0x188` everywhere | candidate |
 | Path link | 0x20 | region, parent link, depth, cost, index | Expand `0x2f20d0` writes `+0`, `+8`, `+0x10`, `+0x14` | candidate |
+| `kexPlatformComponent` | 0x140 | [ai.md](ai.md#kexplatformcomponent) | Property registrations `0x30db70`..`0x30edf0`; save/load `0x30f450`/`0x30f690` | candidate |
+| `kexActor` component slots | | `+0x170` array, `+0x17c` count; `+0x188` world .. `+0x1b0` platform, `+0x1b8` mode state ([ai.md](ai.md#finding-them)) | `0x2224b0` | candidate |
 | `CF_*` clip flags | u32 | [ai.md](ai.md#route-search) | Script enum `EnumClipFlags` values (`r9d` at each registration, `0x29d3f7`...) | candidate |

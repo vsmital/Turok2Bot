@@ -27,14 +27,8 @@ int t2b_nav_region(const float pos[3])
 }
 
 static int g_last_next = -1;
-static int g_climb[2] = {-1, -1}; /* last route's first floor-to-floor rise of more than a step */
-static int g_blocked; /* last route crosses a step a bot gave up on */
+static int g_blocked; /* last route rises across a wall that is neither Climb nor Ladder */
 static int g_dump, g_dumped; /* T2B_NAV_DUMP=1: log the first routes searched */
-
-/* Steps bots gave up on, per level: {from, to} region indices. */
-#define MAX_BLOCKED 64
-static int g_block[MAX_BLOCKED][2], g_nblock;
-static uintptr_t g_block_level; /* region array the list belongs to */
 
 int t2b_nav_last_next(void)
 {
@@ -59,67 +53,42 @@ static float centre_z(const uint8_t *r)
 	       3.0f;
 }
 
-static int is_blocked(int from, int to)
-{
-	for (int i = 0; i < g_nblock; i++)
-		if (g_block[i][0] == from && g_block[i][1] == to)
-			return 1;
-	return 0;
-}
-
-/* Block the step the last route rises at; returns 0 when it had none. */
-int t2b_nav_block_last(void)
-{
-	if (g_climb[0] < 0 || g_nblock >= MAX_BLOCKED || is_blocked(g_climb[0], g_climb[1]))
-		return 0;
-	g_block[g_nblock][0] = g_climb[0];
-	g_block[g_nblock][1] = g_climb[1];
-	g_nblock++;
-	t2b_log("nav: step region %d -> %d blocked (%d blocked)", g_climb[0], g_climb[1], g_nblock);
-	return 1;
-}
-
-/* The search never compares floor heights, so a route can climb a wall it cannot (ai.md, Crossing
- * test), and lift shafts look the same. Walk the route start to goal: note its first rise of more
- * than a step between floor regions, and whether it crosses a step a bot gave up on. */
+/* The search never compares floor heights, so a route can go up any wall (ai.md, Crossing test).
+ * Walk it start to goal: a rise of more than a step between floor regions must cross a Climb or
+ * Ladder wall, or a walker cannot take it. */
 static void check_route(const uint8_t *pf)
 {
 	const uint8_t *link = *(uint8_t *const *)(pf + PF_START_LINK), *prev = NULL;
-	uintptr_t level = *(uintptr_t *)T2B_VA(RVA_REGIONS);
+	uint32_t walls = 0; /* flags of the wall regions since the last floor */
 
 	if (g_dump == 0) {
 		char v[4];
 
 		g_dump = GetEnvironmentVariableA("T2B_NAV_DUMP", v, sizeof v) && v[0] == '1' ? 1 : -1;
 	}
-	if (level != g_block_level) {
-		g_block_level = level;
-		g_nblock = 0;
-	}
-	g_climb[0] = g_climb[1] = -1;
 	g_blocked = 0;
 	for (int i = 0; link && i < 200; i++, link = *(uint8_t *const *)(link + 8)) {
 		const uint8_t *r = *(uint8_t *const *)link;
-		int a, b;
 
-		if (g_dump > 0 && g_dumped < 6 && r)
-			t2b_log("  link %d: region %d flags %08x z %.0f depth %d cost %.0f", i, region_index(r),
-			        region_flags(r), centre_z(r), *(const int *)(link + 0x10), *(const float *)(link + 0x14));
-		if (!r || region_flags(r) & REGION_WALL)
+		if (!r)
 			continue;
-		if (prev && centre_z(r) - centre_z(prev) > MAX_STEP) {
-			a = region_index(prev);
-			b = region_index(r);
-			if (g_climb[0] < 0) {
-				g_climb[0] = a;
-				g_climb[1] = b;
-			}
-			g_blocked |= is_blocked(a, b);
+		if (g_dump > 0 && g_dumped < 6)
+			t2b_log("  link %d: region %d flags %08x z %.0f", i, region_index(r), region_flags(r), centre_z(r));
+		if (region_flags(r) & REGION_WALL) {
+			walls |= region_flags(r);
+			continue;
+		}
+		if (prev && walls && centre_z(r) - centre_z(prev) > MAX_STEP && !(walls & (REGION_CLIMB | REGION_LADDER))) {
+			if (!g_blocked && g_dump > 0)
+				t2b_log("  route rises %.0f from region %d to %d over walls %08x", centre_z(r) - centre_z(prev),
+				        region_index(prev), region_index(r), walls);
+			g_blocked = 1;
 		}
 		prev = r;
+		walls = 0;
 	}
 	if (g_dump > 0 && g_dumped < 6)
-		t2b_log("  route %d: first rise %d -> %d, blocked %d", g_dumped++, g_climb[0], g_climb[1], g_blocked);
+		t2b_log("  route %d: blocked %d", g_dumped++, g_blocked);
 }
 
 /* One region for the log: index, region flags, set flags, centroid. */
@@ -138,9 +107,10 @@ void t2b_nav_describe(int idx, char *buf, size_t n)
 		v[i] = *(float **)(r + 0x28 + 8 * i);
 	for (int k = 0; k < 3; k++)
 		c[k] = (v[0][k] + v[1][k] + v[2][k]) / 3.0f;
-	_snprintf_s(buf, n, _TRUNCATE, "region %d flags %04x set %08x z %.0f/%.0f/%.0f centre (%.0f %.0f %.0f)",
-	            idx, *(uint16_t *)(r + 0x20), set ? *(uint32_t *)set : 0, v[0][2], v[1][2], v[2][2], c[0],
-	            c[1], c[2]);
+	_snprintf_s(buf, n, _TRUNCATE,
+	            "region %d flags %04x set %08x/%04x/%04x z %.0f/%.0f/%.0f centre (%.0f %.0f %.0f)", idx,
+	            *(uint16_t *)(r + 0x20), set ? *(uint32_t *)set : 0, set ? *(uint16_t *)(set + 4) : 0,
+	            set ? *(uint16_t *)(set + 6) : 0, v[0][2], v[1][2], v[2][2], c[0], c[1], c[2]);
 }
 
 /* One search with a pathfinder of our own; out gets the next point toward goal. */

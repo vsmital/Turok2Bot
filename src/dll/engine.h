@@ -59,6 +59,8 @@
 #define PF_RESULT_REGION 0x1998
 #define PF_START_LINK 0x1960 /* link {region *, link *parent toward the goal, ...} */
 #define REGION_WALL 0x8
+#define REGION_CLIMB 0x10
+#define REGION_LADDER 0x2000000 /* region-set flag */
 #define MAX_STEP 48.0f /* largest floor rise between route regions a walker takes */
 #define RVA_WORLD 0xb145a0u /* kexWorldLocal g_world */
 #define WORLD_FIND_REGION 10 /* vtable slot: region *(world, void *, const float pos[3]) */
@@ -68,6 +70,25 @@
 #define ACT_MOVEMENT 0x190 /* kMovementComponent *; +0xa0 clip flags */
 #define MOVE_CLIP 0xa0
 #define CF_CHARACTER 0x2a029009u
+
+/* Objects and lifts (Documentation/engine/ai.md, Lifts) */
+#define RVA_OBJECT_LIST 0xbb7bf0u /* head node {next, prev}; node at obj+8, node+0x10 = obj */
+#define RVA_CLASS_ACTOR 0xb0b4b0u /* kexActor class info */
+#define CLASS_ID 0x8
+#define CLASS_PARENT 0x20
+#define ACT_PLATFORM 0x1b0 /* kexPlatformComponent * */
+#define ACT_MODESTATE 0x1b8
+#define MS_MODE 0x7c /* platform: 0 at start, 1 moving to end, 2 at end, 3 returning */
+#define RVA_VT_PLATFORM 0x8a98f8u
+#define PLAT_TYPE 0x6c /* collisionType: 0 moves its regions, 1 cylinder, 2 box */
+#define PLAT_FLAGS 0x8c
+#define PLAT_TRIGDELAY 0x90
+#define PLAT_HORIZ 0x98
+#define PLAT_MOVETIME 0xa8
+#define PLAT_RETURNDELAY 0xac
+#define PLAT_VERT 0xcc
+#define PLAT_PROGRESS 0xd0 /* 0 at start, 1 at end */
+#define PLAT_BASE 0xd8 /* float[3]: owner origin at init */
 
 #define VSLOT(obj, off) (*(void **)(*(uintptr_t *)(obj) + (off)))
 
@@ -100,7 +121,11 @@ uint8_t *t2b_player(int id);
 int t2b_nav_find(uint8_t *puppet, const float goal[3], uint32_t clip, float out[3], int *from, int *to);
 int t2b_nav_region(const float pos[3]);
 void t2b_nav_route_cmd(void);
+
+/* lifts.c */
+int t2b_lifts_each(void (*fn)(uint8_t *actor, uint8_t *pc, void *ctx), void *ctx);
+void t2b_lifts_cmd(void);
+void t2b_lifts_log(void);
 int t2b_nav_last_next(void);
 int t2b_nav_last_blocked(void);
-int t2b_nav_block_last(void);
 void t2b_nav_describe(int idx, char *buf, size_t n);

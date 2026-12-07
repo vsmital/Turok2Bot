@@ -37,7 +37,7 @@ typedef struct {
 	float last_pos[3]; /* for the stuck check */
 	unsigned stuck; /* seconds without progress */
 	unsigned no_route; /* searches in a row that found none */
-	unsigned reached, dropped, stuck_secs, refused; /* stats; refused: goals across a blocked step */
+	unsigned reached, dropped, stuck_secs, refused; /* stats; refused: goals whose route climbs a wall */
 	float travelled;
 } bot_nav_t;
 
@@ -173,7 +173,7 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 			t2b_log("bot %d: stuck in %s; next (%.0f %.0f %.0f) in %s", id, a, next[0], next[1], next[2], b);
 		}
 		if (nv->have_target && !g_follow && t2b_nav_last_blocked()) {
-			drop_goal(id, nv, "route crosses a blocked step");
+			drop_goal(id, nv, "route climbs a wall");
 			return;
 		}
 		if (!nv->have_target && !g_follow && ++nv->no_route >= 2) {
@@ -196,6 +196,15 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 		float moved = sqrtf(h * h + dz * dz); /* lifts move only in z */
 
 		nv->travelled += moved < 2000.0f ? moved : 0.0f; /* not across a respawn */
+		if (dz > 60.0f && dz < 2000.0f) {
+			uint8_t *wc = *(uint8_t **)(pup + 0x188);
+			char a[200];
+
+			t2b_nav_describe(wc ? (int)((*(uintptr_t *)(wc + 0x68) - *(uintptr_t *)T2B_VA(RVA_REGIONS)) / REGION_SIZE) : -1,
+			                 a, sizeof a);
+			t2b_log("bot %d: rose %.0f to (%.0f %.0f %.0f), wc flags %08x, in %s", id, dz, pos[0], pos[1], pos[2],
+			        wc ? *(uint32_t *)(wc + 0xd0) : 0, a);
+		}
 		nv->stuck = moved < 32.0f ? nv->stuck + 1 : 0;
 		nv->stuck_secs += nv->stuck ? 1 : 0;
 		memcpy(nv->last_pos, pos, sizeof nv->last_pos);
@@ -323,6 +332,8 @@ void t2b_bots_tic(int in_map, int level_tic)
 
 	if (g_auto < 0)
 		g_auto = GetEnvironmentVariableA("T2B_BOTS", v, sizeof v) ? atoi(v) : 0;
+	if (in_map && level_tic >= 240 && level_tic <= 1800 && level_tic % 300 == 240)
+		t2b_lifts_log();
 	if (!in_map || g_added >= g_auto || level_tic < 300 || level_tic % 60)
 		return;
 	t2b_bot_add();

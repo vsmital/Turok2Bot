@@ -132,9 +132,82 @@ After a successful search `pf+0x1960` is the start region's link; following `lin
 
 ## Lifts, jumps and climbing (partial)
 
-- Lifts are actors with `kexPlatformComponent` (`platformComponent.cpp`, functions `0x30f370`..`0x312517`; script callbacks `OnPlatformStart`, `OnPlatformReturn`); no region or set bit marks a lift. An actor standing on one has `WCF_ON_PLATFORM`, and `FindPath` then returns the goal without searching. How the platform's position relates to the regions under it was not traced.
+- Lifts are actors with `kexPlatformComponent` (`platformComponent.cpp`, functions `0x30dae0`..`0x312c70`); no region or set bit marks a lift. An actor standing on one has `WCF_ON_PLATFORM`, and `FindPath` then returns the goal without searching. Details in [Lifts](#lifts) below.
 - The AI's climb and drop abilities are per-enemy `EAIGF_CLIMBUP` / `EAIGF_DROPOFF`; where they set `CF_ALLOWCLIMB` / `CF_DROPOFF` and whether the AI ever jumps was not traced (`Climb up` string in `0x2e4140`).
 - Player modes are registered by `0x37e2f0` (`MODE_MovementTick`, `MODE_GroundCrouchTick`, `MODE_ClimbTick`, `MODE_JumpTick`, `MODE_GroundLand`, ...); the climb state relates to region flag 0x10 and `WCF_AT_CLIMBING_SURFACE` 0x200 (crossing test); its entry condition and inputs were not traced. Ledge grabbing (`g_ledgeGrabbing`) is always on in multiplayer. Player jump speeds: def `jump.minSpeed` 9.5744, `jump.maxSpeed` 21.2992.
+
+## Lifts
+
+All `candidate` (Ghidra and capstone reads of build 22373491, no run).
+
+### Finding them
+
+- Every `kexGameObject` is on one intrusive list, head node at `.data` `0xbb7bf0` (`{next, prev}`): the ctor `0x25aaa0` links the node at `obj+8` (`+8` next, `+0x10` prev, `+0x18` = obj) at the tail; `obj+0x64` is a unique id. Walk `n = *(0xbb7bf0); while n != &head: obj = n[2]; n = n[0]` (as `0x245920` and the platform tick do). Particles are on it too.
+- Is-a test: `ci = obj->vtbl[0](obj)` returns the class info (`+8` runtime id, `+0x10` name, `+0x20` parent); walk `+0x20` comparing `+8` with the id in `kexActor`'s class info (`.data` `0xb0b4b0`, id at `0xb0b4b8`).
+- An actor holds its components in an array at `+0x170` (count `+0x17c`) and in typed slots filled by `AddComponent`'s attach `0x2224b0`: `+0x188` world, `+0x190` movement, `+0x198` render mesh, `+0x1a0` static mesh, `+0x1a8` anim track, **`+0x1b0` platform**, `+0x1b8` mode state, `+0x1c0` light, `+0x1c8` sun light. A component's `+8` is its owner.
+- So: platform = `actor+0x1b0`, non-null; its vtable is `kexPlatformComponent` `0x8a98f8` (class info `.data` `0xb14a40`, factory `0x30f370`, size 0x140). Class ids are assigned at run time; compare vtables, not ids.
+- Actor origin `+0x20`, yaw `+0x38`. Box used to link it into the world: the platform's oriented box when `+0x1b0` is set, else the static mesh's (`+0x1a0`, world box `+0xc0..+0xd4`), else origin ± max(`wc+0xd4`, `wc+0xdc`) (`0x32a2a0`).
+
+### kexPlatformComponent
+
+Properties (registration chain `0x30db70`..`0x30edf0`, name and offset in each `kexComponentProperty`):
+
+| Off | Type | Property / meaning |
+|---|---|---|
+| `+0x10` | u8 | component active (tick returns when 0) |
+| `+0x68` | u32 | `commonFlags`: 0x1 box bottom snaps to the region floor; 0x2 active at level start (else dormant, non-solid until triggered); 0x4 hide owner |
+| `+0x6c` | int | `collisionType`: **0 region lift**, 1 cylinder, 2 box |
+| `+0x70` / `+0x74` | float | `collisionRadius` / `collisionHeight` |
+| `+0x78` / `+0x7c` | float | `collisionLength` (y half ×2) / `collisionWidth` (x half ×2) |
+| `+0x80` | kVec3 | `collisionOffset` |
+| `+0x8c` | u32 | `flags` (bits below) |
+| `+0x90` | float | `trigDelayTime` |
+| `+0x94` / `+0x98` | float | `horizDir` (yaw) / `horizDist` |
+| `+0x9c` / `+0xa0` | float | `hoverAmplitude` / `hoverPeriod` |
+| `+0xa4` | int | `motionStyle`: 0 eased `(1 − cos πp)/2`, else linear |
+| `+0xa8` | float | `moveTime` |
+| `+0xac` | float | `returnDelayTime` |
+| `+0xb0` / `+0xb4` | float / int | `rotation` / `rotationType` |
+| `+0xb8`, `+0xbc`, `+0xc0` | float | `specialDelay`, `specialSinkDist`, `specialSinkTime` (sinking platforms) |
+| `+0xc4` | float | `startOffset` (initial progress) |
+| `+0xc8` | int | `type` (hover style) |
+| `+0xcc` | float | `vertDist` |
+| `+0xd0` | float | **progress**, 0 = start, 1 = end |
+| `+0xd8` | kVec3 | **base**: owner origin at init (`0x311640`); position at progress 0 |
+| `+0xe4` | kVec3 | position computed this tick |
+| `+0xf0` | kVec3 | sink/shake offset added to it |
+| `+0xfc` | float | base yaw |
+| `+0x108` | int | sink state 0..4 (`0x310000`) |
+| `+0x110` | list | riders: nodes are world components' `+0x88`, node `[2]` = rider actor |
+
+- Position (`0x3104f0`): `base + f(progress)·(sin(horizDir)·horizDist, cos(horizDir)·horizDist, vertDist)` + hover + sink offset, where `f` is `motionStyle`'s curve. **End point = base + that vector at progress 1.** The sin/cos pair matches the `atan2f(dx, dy)` yaw convention.
+- State is the owner's `kexModeStateComponent` (`actor+0x1b8`): current mode `ms+0x7c`, time in mode `ms+0x90` (+0.25 per mode tick, `0x307bb0`). Modes, from the transitions the tick delegates make (`0x308530(ms, mode, 0)`):
+
+| Mode | Meaning | Leaves when |
+|---|---|---|
+| 0 | waiting at start (`TrigDelayTick` `0x3121a0`) | start conditions hold for `trigDelayTime` → 1 |
+| 1 | moving to end (`TriggerTick` `0x312260`, progress += 0.25 / max(`moveTime`, 1)); entering it fires `OnPlatformStart` (`0x312220`) | progress ≥ 1 → 2 |
+| 2 | waiting at end (`ReturnDelayTick` `0x312310`) | return conditions hold for `returnDelayTime` → 3 |
+| 3 | returning (`ReturnTick` `0x3123d0`, progress −= the same); entering it fires `OnPlatformReturn` (`0x312390`) | progress ≤ 0 → 0 |
+
+- `flags` bits (names ours, from the tests): 0x2 occupied (set by a rider landing, cleared by the tick when the rider list is empty); 0x4 start latched / 0x8 return latched (by a trigger; cleared on mode entry unless 0x40 / 0x80); 0x10 start needs the latch; 0x20 return needs the latch; 0x100 start only when occupied; 0x400 start only when empty; 0x200 return only when occupied; 0x800 return only when empty; 0x4000 / 0x10000 move out only when occupied / empty; 0x8000 / 0x20000 move back only when occupied / empty; 0x400000..0x4000000 sink and shake behaviours. With none of the condition bits a platform cycles on its own.
+- `OnTrigger` (`0x311280`, switch on the owner's trigger message `+0x8c`, `enumTrig` values): 1 start now (mode 1), 2 return now (mode 3), 3 deactivate and make non-solid, 4/5 activate, 6 activate + start latch, 7 activate + return latch, 8 hide.
+- Footprint (`0x312500`, `0x312880`): local box `collisionOffset ± (radius, radius)` (type 1) or `± (width/2, length/2)` (type 2), z from offset.z to offset.z + `collisionHeight`, rotated about z by owner yaw + π, then moved to the owner origin; all-zero extents fall back to the render mesh bounds. Top at a point: `0x312bd0` (type 0: `Region_FloorZ` of the owner's region).
+
+### Platforms and regions
+
+- **Type 0 (region lift)** moves regions, not a solid. Each tick it writes the new height into the `z` of all 3 vertices of the owner's region and, flood-filling across neighbours, of every connected region with the **same region set** (`region+0` s16 = set index) (`0x30f1e0`); it recomputes floor planes only for regions with flag 0x2000 (`0x30f2e0` → `0x2b23e0`), and moves only `z` (horizontal travel is ignored for type 0). The owner must stand in a region (`pRegion != nullptr` assert). Flat regions read the new height at once, since floor z is solved from vertex 0 and the normal. No region flag, `+0x144` or bridge is touched.
+- Vertices come from one shared pool, so a wall region sharing an edge vertex with the lift region deforms with it. Whether shafts share vertices (wall flattens when the lift is up) is **open**.
+- Types 1/2 are solids over fixed regions: the regions under them never change.
+- Riding (`0x32a7b0`, world component move, `worldComponent.cpp`): every move first clears `WCF_ON_PLATFORM`, the held platform actor `wc+0xc8` and the rider link (`0x32a000`); then, if the collision result names a platform whose top at the mover's xy is ≥ its floor `wc+0xf8` − 0.01, it sets `WCF_ON_PLATFORM`, `wc+0xf8` = that top and `wc+0xc8` = the platform's owner; if the mover is within 0.5 above it (`0x32a6d0`), it joins the rider list and sets flag 0x2. Only this function sets bit 4 (`or word [rbx+0xd0], 4` at `0x32ac0e`, the only such store in `.text`).
+- The tick moves riders with the platform: type 0 sets their `z` to floor + Δz and, when rising, zeroes vertical velocity (movement `+0x8c`); types 1/2 move their origin by the platform's Δ (and turn them with `rotation`), then re-find their region with `World_FindRegion` (`g_world` slot 10). So a rider's region is always the region under it by the normal rule: on a type-0 lift, the lift's own region; on a type 1/2 platform, the floor region below.
+
+### For a bot
+
+1. After level start, walk the actor list; keep actors whose `+0x1b0` has vtable `0x8a98f8`. Per lift record type, flags, base, `vertDist`, horizontal vector, and its two ends `z0 = base.z`, `z1 = base.z + vertDist` (type 1/2 tops: add `offset.z + collisionHeight`). Type 0: lift set = `*(s16 *)(owner wc+0x68)`.
+2. A route step **into or out of a region whose set is a type-0 lift set** involves the lift, whatever the floor heights (the crossing test ignores floor rises between non-wall regions, so a raised lift region links to both floors). A rise A → walls → B is served by lift L if a route region next to the wall run is in L's set (type 0) or inside L's footprint at the A end (type 1/2), and FloorZ(B) is near the end opposite A's height. Unusable when the needed start or return depends on a latch (0x10 / 0x20): only a trigger moves it.
+3. Board when the lift is at A's end: mode 0 (or 2 if A is the far end) and its current height (type 0: `Region_FloorZ` of a lift region, or owner `+0x28`; else `z0/z1` by progress `+0xd0`) is within a step of FloorZ(A). Walk to the lift region's centroid (type 0) or the footprint centre `origin + R(yaw+π)·offset` (type 1/2), then stop steering while `WCF_ON_PLATFORM` is set and the mode is 1 or 3.
+4. Step off when progress reaches the far end (mode changes to 2 or 0), then resume the route. If it occupies-to-start (0x100), it leaves `trigDelayTime` after boarding.
 
 ## How the AI follows it
 
@@ -149,7 +222,7 @@ Everything `FindPath` touches on the actor is generic (`+0x20` origin, `+0x60` r
 
 - Which `clipFlags` a puppet should pass (its movement component's value is unread; `CF_CHARACTER` is a guess to test), and whether the player's movement then crosses every edge the search accepts.
 - Whether the player yaw uses the same `atan2f(dx, dy)` convention as the AI.
-- How a lift's position maps onto regions, how the AI uses `EAIGF_CLIMBUP`/`EAIGF_DROPOFF`, and the player climb state's entry and inputs (see [Lifts, jumps and climbing](#lifts-jumps-and-climbing-partial)).
+- Lifts ([Lifts](#lifts)): whether lift shafts share vertices with their wall regions; which `collisionType` the MP maps' lifts use; the mode-tick rate (time units of `moveTime` and the delays); a run reading `+0xd0`, `ms+0x7c` and the lift region's floor while a puppet rides. How the AI uses `EAIGF_CLIMBUP`/`EAIGF_DROPOFF`, and the player climb state's entry and inputs (see [Lifts, jumps and climbing](#lifts-jumps-and-climbing-partial)).
 - How the player's own movement treats a neighbour edge across a height step (`0x21bf60` skips regions whose lowest vertex is more than half the height above the mover).
 - Whether a 200-link limit and the ±5120 box reach far goals on large MP maps; the result is 0 when they do not.
 - `PathTarget()` (`kAITargetInfo &`, method `0x293c00`) and the AI's target modes from `0x2ef320` were not traced further.
@@ -163,4 +236,7 @@ A bot puppet (local lobby, Rok Match, N64 Endangered Species) followed the host 
 - Route chain confirmed: from `pf+0x1960` along `link+8` the regions run start to goal with depth falling to 0 at the goal. To the ledge goal (220 -990 306) on N64 Endangered Species it runs over floor regions 0..25 and 143, then Wall regions 152 and 153 (flag 0x8), then 124, 145, 144, 123 on the ledge: the search climbs a wall, as the crossing test predicts.
 - A bot on that route ping-pongs at floor level between regions 15 and 16 (result point the other region's centroid each time) until it gives up.
 - Two searches in one tic, fresh pathfinder each, same puppet and goal: the first returned 1, the second 0. This contradicts the static reading (no shared state); open.
-- Refusing routes by floor rise alone also refuses lifts: a lift shaft looks like any other rise across Wall regions. Blocking the first rise of a route a bot gave up on (by time) blocked steps the bot walks or rides, and did not reduce stuck time; switched off.
+- Refusing routes by floor rise alone refused nearly everything; blocking the first rise of a route a bot gave up on blocked steps it walks, and did not reduce stuck time. Both dropped.
+- N64 Endangered Species has no platform lifts: the object list (`0xbb7bf0`) held 572-585 objects and none had a platform slot (`+0x1b0`). Every object also passed the `kexActor` is-a test, so that test is unconfirmed.
+- Its one vertical rise, near (216 -1060) from z 0 to 306, is a ladder: regions 158/159 flags 0x8018 (Wall, Climb), set 0x42100018 (Ladder 0x2000000), and the climbing puppet's world component has `WCF_AT_CLIMBING_SURFACE` 0x200. A walking bot climbs it with no extra input.
+- Rule in use (`src/dll/nav.c`): a route whose floor rises more than 48 between floor regions across Wall regions is refused unless one of those walls is Climb (0x10) or Ladder (0x2000000). Over 5 minutes of roaming: 38 goals reached, 2 dropped, 9 refused, 2 s stuck, 84 000 travelled (without it: 23, 4, -, 32 s, 62 000).
