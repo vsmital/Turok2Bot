@@ -8,7 +8,7 @@ Only the user accepts a milestone. A lot is done when its check has run, not whe
 | M1 | Loader: launcher, DLL injection, build check, hooks, our log and console command | Done, awaiting acceptance ([report](implementation/reports/m1_loader.md)) |
 | M2 | One puppet bot: an extra local player driven by synthesized input, no viewport | Next |
 | M3 | Navigation: routes from the engine's pathfinder, followed by inputs | N5 parked with open items |
-| M4 | Deathmatch brain: sight, aim, fire, weapon choice, items, respawn | In progress |
+| M4 | Deathmatch brain: sight, aim, fire, weapon choice, items, respawn | D1-D5 work, awaiting acceptance |
 | M5 | Other modes (TDM, Frag Tag, LMS, InstaRok, Raptor-Fest), map rotation, skill levels | |
 | M6 | Hosting with bots in a private online lobby; package and release | |
 
