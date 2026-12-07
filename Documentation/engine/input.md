@@ -53,7 +53,7 @@ Registered by `kexTurokGame` slot 1 (`0x241b60`) through `AddAction` (`0x6dfc0`,
 | 6 | `crouch` | 0x40 | | 15 | `pushtotalk` | not in `buttons` |
 | 7 | `+altattack` | 0x80 | | | | |
 
-There is no "use" action: none of the 16 is one. Weapon switching is a command, not an action: `weapnext` (`0x2595a0`), `weapprev` (`0x259910`), `weaponslot` (`0x259b40`), `weapon` (`0x259210`) read the issuing local user from `g_cmdSystem+0x1002c`, which `Cmd_ExecuteText` (`0x1525b0`) sets from its third argument (`r8d`, so far called "source"). `Cmd_ExecuteText(0, "weaponslot 3", localnum, 0, 0)` should switch local player `localnum`'s weapon.
+There is no "use" action: none of the 16 is one. Weapon switching is a command, not an action: `weapnext` (`0x2595a0`), `weapprev` (`0x259910`), `weaponslot` (`0x259b40`), `weapon` (`0x259210`) read the issuing local user from `g_cmdSystem+0x1002c`, which `Cmd_ExecuteText` (`0x1525b0`) sets from its third argument (`r8d`, so far called "source"). `Cmd_ExecuteText(0, "weaponslot 3", localnum, 0, 0)` should switch local player `localnum`'s weapon; `weaponslot` takes a slot 0..11, `weapon` a weapon index ([players.md](players.md#weapons-kexplayer)).
 
 ## Engine action state (per local user)
 
@@ -75,10 +75,18 @@ Our hook replaces `kexTurokGame` slot 4, so everything above (fill, copy, world 
 
 In every case `game+0x17cb8[slot]` must be non-zero, or the slot is skipped.
 
+## Look (`0x385c50`)
+
+- Confirmed (run 2026-12-07): a bot writing pitch delta = wanted - current, with wanted = -atan2(dz, horizontal distance), holds puppet `+0x3c` on the wanted value in radians (0.32 for 0.32): positive pitch looks down. Yaw 0 faces +y (`atan2f(dx, dy)`), positive turns right.
+
+- `+0x14`/`+0x18` are radians. Look multiplies each by puppet `+0x474` (posture `turnFactor`, default 1, riding 0.5; less while a weapon with flags 0xc0 charges), wraps the delta and the result to [-pi, pi], adds to yaw `+0x38` / pitch `+0x3c`, and clamps pitch to [puppet `+0x46c`, `+0x470`] degrees · pi/180 (posture `minPitch`/`maxPitch`, default -90/90). Mouse sensitivity (`cl_mSensitivityX/Y`, `cl_mScale`) is applied earlier, in `0x27c860`; nothing else scales a delta we write.
+- Sign: `0x27c860` adds +mouse x to yaw and +mouse y (negated when `cl_minvertlook`) to pitch; with SDL's relative motion (right and down positive) a positive yaw delta turns right and a positive pitch delta looks down. Yaw 0 then faces +y, matching `atan2f(dx, dy)`. Run check pending.
+- Both deltas are zeroed while `0x37b100(player)` returns an object with `+0x34` or `+0x35` set. Roll `+0x40` takes -0.3·yaw delta when a view-roll cvar is on, clamped ±0.15 (±0.5 underwater).
+
 ## Open
 
 - Whether `addlocalplayer`'s slot has `game+0x17cb8[slot]` set and an action-state table (`localnum < *0xb9595c`); if not, `0x27e070` leaves its buttons alone (option 2 still works).
-- Units of `+0x14/+0x18` (sensitivity factor applied in `0x385c50`) and the analog threshold in `0x380da0` (`0x93b424`).
+- The analog threshold in `0x380da0` (`0x93b424`).
 - `+0x24`, `+0x28`, `+0x84` are not identified.
 - The pre-frame copy (slot 5) indexes players by id 0..7, not through `m_clientPlayerID`.
 

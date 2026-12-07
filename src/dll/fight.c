@@ -1,0 +1,212 @@
+#include "engine.h"
+#include <math.h>
+#include <string.h>
+
+typedef char (*hitscan_fn)(void *wc, void *out, const float *start, const float *end, uint32_t clip, float radius);
+
+typedef struct {
+	int enemy; /* player id, -1 none */
+	unsigned seen_tic; /* tic it was last visible */
+	float seen_at[3];
+	unsigned fire_tics;
+	int logged;
+	int lost; /* enemy just went out of sight: chase where it was */
+} fight_t;
+
+static fight_t g_fight[MAX_PLAYERS];
+
+static float view_height(const uint8_t *pup)
+{
+	return *(const float *)(pup + ACT_VIEW_HEIGHT);
+}
+
+static void eye(const uint8_t *pup, float out[3])
+{
+	memcpy(out, pup + ACT_ORIGIN, 12);
+	out[2] += view_height(pup);
+}
+
+/* Where to aim at a puppet: its chest. */
+static void chest(const uint8_t *pup, float out[3])
+{
+	memcpy(out, pup + ACT_ORIGIN, 12);
+	out[2] += view_height(pup) * 0.6f;
+}
+
+/* Clear segment from our eye to target's chest, or the first thing hit is target itself. */
+static int visible(uint8_t *self, uint8_t *target)
+{
+	uint8_t info[CLIPINFO_SIZE];
+	float a[3], b[3];
+	void *wc = *(void **)(self + ACT_WORLD);
+
+	if (!wc)
+		return 0;
+	eye(self, a);
+	chest(target, b);
+	memset(info, 0, sizeof info);
+	__try {
+		((hitscan_fn)T2B_VA(RVA_HITSCAN))(wc, info, a, b, CF_SIGHT, 0.0f);
+	} __except (1) {
+		return 0;
+	}
+	switch (*(uint32_t *)(info + CLIP_RESULT)) {
+	case 0:
+		return 1;
+	case 4: {
+		uint8_t *hit = *(uint8_t **)info;
+
+		return hit && *(uint8_t **)(hit + 8) == target;
+	}
+	default:
+		return 0;
+	}
+}
+
+static uint8_t *alive_puppet(int id)
+{
+	uint8_t *p = t2b_player(id), *pup;
+
+	if (!*(uint8_t *)(p + PL_PRESENT) || *(int *)(p + PL_STATE) != 3)
+		return NULL;
+	pup = *(uint8_t **)(p + PL_PUPPET);
+	return pup && *(float *)(pup + ACT_HEALTH) > 0.0f ? pup : NULL;
+}
+
+static float dist3(const float *a, const float *b)
+{
+	float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
+
+	return sqrtf(dx * dx + dy * dy + dz * dz);
+}
+
+/* The nearest visible enemy, -1 if none. */
+static int pick_enemy(int id, uint8_t *pup)
+{
+	int best = -1;
+	float bd = 1e30f;
+
+	for (int k = 0; k < MAX_PLAYERS; k++) {
+		uint8_t *e = k == id ? NULL : alive_puppet(k);
+		float d;
+
+		if (!e)
+			continue;
+		d = dist3((float *)(pup + ACT_ORIGIN), (float *)(e + ACT_ORIGIN));
+		if (d < bd && visible(pup, e)) {
+			bd = d;
+			best = k;
+		}
+	}
+	return best;
+}
+
+static float wrap_pi(float a)
+{
+	while (a > 3.14159265f)
+		a -= 6.2831853f;
+	while (a < -3.14159265f)
+		a += 6.2831853f;
+	return a;
+}
+
+static float clampf(float v, float lim)
+{
+	return v > lim ? lim : v < -lim ? -lim : v;
+}
+
+/* Out of sight: chase it unless it died. */
+static void enemy_gone(int id, fight_t *f, int enemy)
+{
+	if (alive_puppet(enemy)) {
+		f->lost = 1;
+		return;
+	}
+	f->seen_tic = 0;
+	t2b_log("bot %d: enemy %d died while we fought it", id, enemy);
+}
+
+/* Face and shoot a visible enemy. Called after steering wrote the command: keeps its move direction,
+ * re-expressed relative to the new facing. Returns 1 while fighting. */
+int t2b_fight(int id, uint8_t *p, uint8_t *pup, unsigned n)
+{
+	fight_t *f = &g_fight[id];
+	uint8_t *e;
+	float a[3], b[3], yaw = *(float *)(pup + ACT_YAW), pitch = *(float *)(pup + ACT_PITCH);
+	float want_yaw, want_pitch, dyaw, dpitch, fwd, side, move, rel, h;
+
+	if (n % 6 == 0) {
+		int prev = f->enemy;
+
+		f->enemy = pick_enemy(id, pup);
+		if (f->enemy < 0 && prev >= 0)
+			enemy_gone(id, f, prev);
+	}
+	e = f->enemy >= 0 ? alive_puppet(f->enemy) : NULL;
+	if (!e) {
+		if (f->enemy >= 0)
+			enemy_gone(id, f, f->enemy);
+		f->enemy = -1;
+		f->fire_tics = 0;
+		return 0;
+	}
+	eye(pup, a);
+	chest(e, b);
+	f->seen_tic = n;
+	memcpy(f->seen_at, e + ACT_ORIGIN, 12);
+	h = sqrtf((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1]));
+	want_yaw = atan2f(b[0] - a[0], b[1] - a[1]);
+	want_pitch = -atan2f(b[2] - a[2], h); /* positive pitch looks down */
+	dyaw = wrap_pi(want_yaw - yaw);
+	dpitch = wrap_pi(want_pitch - pitch);
+	if (!f->logged) {
+		f->logged = 1;
+		t2b_log("bot %d: sees %d at %.0f: eye %.0f, yaw %.2f want %.2f, pitch %.2f want %.2f rad", id, f->enemy,
+		        dist3(a, b), view_height(pup), yaw, want_yaw, pitch, want_pitch);
+	}
+	if (n % 60 == 0)
+		t2b_log("bot %d: fighting %d at %.0f, its health %.0f, ours %.0f, weapon %d, pitch %.2f want %.2f", id, f->enemy, dist3(a, b),
+		        *(float *)(e + ACT_HEALTH), *(float *)(pup + ACT_HEALTH), *(int *)(p + PL_WEAPON), pitch, want_pitch);
+	/* Keep steering's move direction while turning to face the enemy. */
+	fwd = *(float *)(p + CMD_FORWARD);
+	side = *(float *)(p + CMD_SIDE);
+	move = sqrtf(fwd * fwd + side * side);
+	rel = atan2f(side, fwd) - clampf(dyaw, 0.3f);
+	*(float *)(p + CMD_FORWARD) = move * cosf(rel);
+	*(float *)(p + CMD_SIDE) = move * sinf(rel);
+	*(float *)(p + CMD_YAW) = clampf(dyaw, 0.3f);
+	*(float *)(p + CMD_PITCH) = clampf(dpitch, 0.3f);
+	/* Fire in bursts while roughly on target: a weapon fires on a fresh press. */
+	if (fabsf(dyaw) < 0.15f && fabsf(dpitch) < 0.2f)
+		f->fire_tics++;
+	else
+		f->fire_tics = 0;
+	if (f->fire_tics && f->fire_tics % 20 < 10)
+		*(uint16_t *)(p + CMD_BUTTONS) |= BTN_ATTACK;
+	return 1;
+}
+
+/* Once, when the enemy went out of sight: where it was last seen. */
+int t2b_fight_lost(int id, float out[3])
+{
+	fight_t *f = &g_fight[id];
+
+	if (!f->lost)
+		return 0;
+	f->lost = 0;
+	memcpy(out, f->seen_at, 12);
+	return f->seen_tic != 0;
+}
+
+/* Saw an enemy within the last 3 s. */
+int t2b_fight_recent(int id, unsigned n)
+{
+	return g_fight[id].seen_tic && n - g_fight[id].seen_tic < 180;
+}
+
+void t2b_fight_reset(int id)
+{
+	g_fight[id].enemy = -1;
+	g_fight[id].fire_tics = 0;
+	g_fight[id].lost = 0;
+}

@@ -75,9 +75,21 @@ Read by the fire handler `0x37a930` (buttons bit 0 fire, bit 7 alt-fire):
 | Off | Type | Meaning | Status |
 |---|---|---|---|
 | `+0x198` | ptr | weapon entries, stride 0x20: `+0` weapon object, `+0x10`/`+0x18` ammo pointers (`int` count at `+0`; null for melee) | candidate |
+| entry `+0x8` | u8 | owned; `weapon`/`weaponslot`/`weapnext` skip an entry without it | candidate |
+| ammo `+0x0` / `+0x4` / `+0x8` | int / float / ptr | count; recharge timer (fire handler subtracts 1/60 per tic); ammo def, whose `+0x40` u8 is `bRecharge` (`0x247175`). Usable: pointer null, or `bRecharge`, or count > 0 (`0x2595a0`) | candidate |
+| `+0x1b4` | int | pending weapon index (-1 none); fire handler `0x37a930` makes it current once the weapon is not in state 4 | candidate |
+| `+0x1bc` | int | set to 10 by `SelectWeapon` | candidate |
+| weapon `+0x31a` | u16 | def flags: 0x1 `allowUnderwater`, 0x2 `allowLand`, 0x4 `allowMultiplayer` (parser `0x285290`); 0x40/0x80 alt-fire toggle | candidate |
+| weapon `+0x334` | int | def `slot` (`weaponslot` matches it) | candidate |
+| weapon `+0x274..+0x27c` | 3 floats | def `offset` (view model offset, not the muzzle) | candidate |
+| weapon `+0x258` | ptr | owning `kexPlayer` | candidate |
 | `+0x1a4` | int | weapon entry count | candidate |
 | `+0x1b0` | int | current weapon index | candidate |
 | weapon `+0x270` | u8 | weapon state: 0 idle, 3 on a fire press, then 7, then 0 (run 2026-12-07) | confirmed |
+
+Entry `i` is weapon def `i` of `defs/weaponInfo.txt` (`0x285290` looks up def index `i` for entry `i`; script `#define kWpn_*` in `defs/common.txt` agree): 0 Talon, 1 Blade, 2 Bow, 3 TekBow, 4 Pistol, 5 Magnum, 6 Tranq, 7 ChargeDart, 8 Shotgun, 9 Shredder, 10 PlasmaRifle, 11 Firestorm, 12 SunfirePod, 13 Bore, 14 PFM, 15 GrenadeLauncher, 16 MissileLauncher, 17 HarpoonGun, 18 TorpedoLauncher, 19 FlameThrower, 20 RazorWind, 21 Nuke, 22 Flare, 23 RaptorClaws, 24 Crossbow_MP (MP default, owned, no ammo key), 25 Plasma_MP, 26 Rocket_MP, 27 ChargeDart_MP, 28 AssaultRifle_MP, 29 Grenade_MP, 30 RidingGun, 31 Firestorm_MP, 32 Bore_MP. In multiplayer (`.data` `0xbb7c09` set) only defs with `allowMultiplayer` are selectable; puppet `+0x3a0` == 4 (underwater) requires `allowUnderwater`, else `allowLand`; == 8 blocks switching.
+
+Switching: `SelectWeapon(player, index)` `0x3792e0` validates index, multiplayer and land/water flags (not ownership or ammo, except underwater in MP) and only writes `+0x1b4`/`+0x1bc`. `weapon <index>` (`0x259210`) checks owned and index != current, calls it, then sets HUD globals and, on a network client, sends the change. `weaponslot <0..11>` (`0x259b40`) cycles the owned, usable entries listed for that slot in `.data` `0xb550e0[slot]` (int lists ending in -1). Both take the player from `GetLocalPlayer(g_cmdSystem+0x1002c)`.
 
 A bot's fire press (bit 0 for 10 tics every 120) took its starting weapon (index 24, no ammo) through 3 -> 7 -> 0 at nearly every press; the host's stayed 0 (run 2026-12-07).
 - A client (non-host) receives players as packets in `0x26e650`, which sets `m_clientPlayerID`/active for its own local entries.

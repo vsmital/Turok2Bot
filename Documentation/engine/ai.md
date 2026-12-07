@@ -126,6 +126,35 @@ Consequences for a walker:
 - Regions linked as neighbours across a height step without a wall region between pass with no test at all.
 - Results depend on the actor's origin and current region (`dir`, "from" wall-ness), so two positions a few units apart can get different routes.
 
+## Line of sight (hitscan)
+
+All `candidate` (capstone and Ghidra reads, no run). Script `kWorldComponent::HitScan` `0x329bd0` is the engine's segment trace, the same core (`Clip_Trace` `0x220290`) the AI's can-see-target `0x2efda0` uses.
+
+- `void HitScan(kexWorldComponent *wc, kClipInfo *out, const kVec3 *start, const kVec3 *end, uint clip, float radius)`: `rcx`, `rdx`, `r8`, `r9`, `[rsp+0x28]`, `[rsp+0x30]` (float in the stack slot); `al` = hit. It fills `out` itself, then traces with `wc+0x120` as state, `wc+0x68` as start region and `wc+8` (owner) as the actor to ignore. Use the bot puppet's `+0x188`.
+- `Clip_Trace` directly needs a constructed 0x118-byte state (`0x210c50`, freed by `0x210b40`); the start region may be 0 with `CF_POLYCOLLISION` (`0x385098`, `0x3b0de8` pass 0). Returns `out->clipResult != 0`.
+- With `CF_POLYCOLLISION` (0x10000) it tests static-mesh triangles (`g_world+0x80`), actor joints (`CF_COLLIDEJOINTS`) and actor boxes; without it, region walls, ceilings (`CF_COLLIDECEILING`), edges (`CF_CLIPEDGES`) and actor boxes. `CF_COLLIDEFLOOR` 0x200000 adds the end-region floor in both.
+- Engine flags: AI sight and the two player-visible tests `0x2da140`/`0x2da410` 0x10400 (`POLYCOLLISION|NOBACKFACECULLING`, actors included); world only: 0x10040 (`|NOCLIPACTORS`, `0x385098`) or 0x10060 (`0x3b0de8`, clear when it returns 0). `CF_NOBACKFACECULLING` makes triangles two-sided (`0x21dfb0` tests 0x400).
+- AI eye: owner origin z + `wc+0xe8`, at least `wc+0xf8`, + `wc+0xe0` x const `0x93b634`; target the same with its own world component. Visible iff result 4 and `out+0 -> +8` is the target.
+
+Run 2026-12-07 (bots, `src/dll/fight.c`): `HitScan(bot wc, &info, eye, chest, 0x10400, 0)` with eye = origin z + puppet `+0x468` (100 standing) and the target's chest at 0.6 of its view height; seen when the result is 0 or 4 with the hit actor the target. Bots spotted each other within 2 s of joining and lost each other behind walls (they then chased the last-seen point).
+
+| `kClipInfo` off | Type | Meaning |
+|---|---|---|
+| `+0x00` | `kexWorldComponent *` | `pContactCollider` (hit actor's; actor = `+8`) |
+| `+0x10` | `region *` | start region |
+| `+0x20` | ptr | static mesh instance hit |
+| `+0x30` | int | `contactRegion` (-1) |
+| `+0x38` | ptr | edge hit (result 3 from `Clip_Edges`) |
+| `+0x48` | `kVec3` | `vInterceptVector`: hit point, `end` when clear |
+| `+0x54` | `kVec3` | water entry point (with `bHitWater`) |
+| `+0x60` | `kVec3` | `vContactNormal` |
+| `+0x6c` | float | `fraction`, 1.0 when clear |
+| `+0x70` | uint | `clipResult`: 0 none, 1 floor-like (static mesh with dominant z normal, or `CF_COLLIDEFLOOR`), 2 ceiling, 3 wall, 4 actor |
+| `+0x74` | int | `impactType` (surface material `+0x228`) |
+| `+0x78` / `+0x7a` | int16 | `wBoneID` / `wBoneType` (-1) |
+| `+0x7c` | bool | `bHitWater` (`CF_COLLIDEWATER` 0x800) |
+| `+0x80` | ptr | surface hit |
+
 ## Reading a route
 
 After a successful search `pf+0x1960` is the start region's link; following `link+8` (parent) to null walks start → goal (`link+0` region, `+0x10` depth from the goal, `+0x14` cost). `FindPath` sets the result to the parent's centroid only when depth > 2. No global, static or per-actor state is read or written by `FindPath`, `Expand`, `Region_CanCross` or `World_FindRegion` (all state is in the pathfinder object; the actor is only ref-counted at `+0x60` and released before returning), so the same inputs give the same answer: a different result means the actor's origin, `wc+0x68` region, `wc+0xd0` flags (`WCF_ON_PLATFORM` returns 1 at once), `wc+0xe0` or the goal region changed.

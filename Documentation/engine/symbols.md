@@ -75,6 +75,12 @@ Build 22373491 ([binary.md](binary.md)). RVAs; add the module base at run time. 
 | `WorldComponent_PostMove(wc, result, move, clip)` | `0x32a7b0` | `worldComponent.cpp`; only store of `WCF_ON_PLATFORM` (`0x32ac0e`); links riders into platform `+0x110` | candidate |
 | `WorldComponent_ClearPlatform(wc)` | `0x32a000` | Clears bit 4, releases `wc+0xc8`, unlinks `wc+0x88` | candidate |
 | `WorldComponent_Link(wc)` | `0x32a2a0` | Links `wc+0xa0` into `g_world+8`'s tree by the actor's box | candidate |
+| Script `kWorldComponent::HitScan(wc, kClipInfo *out, const kVec3 *start, const kVec3 *end, uint clip, float radius)` | `0x329bd0` | Registered at `0x298c9c` with decl `void HitScan(kClipInfo&out, ...)`; clears `out`, calls `Clip_Trace(wc+0x120, out, wc+0x68, start, end, clip, wc+8, radius)`; `al` = its result. [ai.md](ai.md#line-of-sight-hitscan) | confirmed (run 2026-12-07: bots see each other eye to chest with clip 0x10400, result 0 or 4, and walls hide them) |
+| `Clip_Trace(state, kClipInfo *out, region *start, const kVec3 *a, const kVec3 *b, uint clip, kexActor *ignore, float radius)` -> bool (`out+0x70 != 0`) | `0x220290` | Profiled as `HitScan Time` (`0x21dcc0`); 17 callers, e.g. AI sight `0x2f001c` (`ai+0x1cc8`, owner region, 0x10400, owner), player-visible tests `0x2da3ac`/`0x2da6c8` (0x10400), `0x385098` (region 0, 0x10040), `0x3b0de8` (region 0, 0x10060) | candidate |
+| `ClipState_ctor` / `ClipState_dtor` (0x118-byte trace state) | `0x210c50` / `0x210b40` | ctor called for `wc+0x120` by `kexWorldComponent` ctor `0x3271f0`, for `ai+0x1cc8`, `+0x1e28` by `0x2d20f0`; dtor frees its arrays (`0x2da140` builds one on the stack and calls it) | candidate |
+| `Clip_StaticMeshes(state)` / `Clip_ActorJoints(state)` / `Clip_ActorBoxes(state)` | `0x21eac0` / `0x21eeb0` / `0x216750` | `cmodel_trace.cpp`; static meshes from `g_world+0x80` (triangles `0x21dfb0`); joints need `CF_COLLIDEJOINTS` without `CF_NOCLIPACTORS` (`ACTOR_NODES_COUNT`); boxes skip on `0x400040` | candidate |
+| `Clip_Regions(state, region)` / `Clip_Edges(state)` | `0x21c8e0` / `0x21b970` | non-`CF_POLYCOLLISION` path of `0x220290`; result 1/2 (`CF_COLLIDECEILING` test) and 3 (needs `CF_CLIPEDGES`) | candidate |
+| `kexEnemyAIComponent` can-see-target(ai, kexActor *target) -> bool | `0x2efda0` | `enemyAITarget.cpp`; eye-to-eye `Clip_Trace` 0x10400; true iff result 4 and `out->collider+8 == target` | candidate |
 
 Names in this table are ours unless a string in the binary gives them.
 
@@ -112,6 +118,11 @@ From `vendor/<build>/analysis/rtti.tsv`; see [classes.md](classes.md).
 | `g_world` (`kexWorldLocal`, static) | `.data` `0xb145a0` | Holds vtable `0x8a4fb0` in the file; regions `+0x68` (`0xb14608`), count `+0x74` (`0xb14614`), region sets `+0x50`, vertices `+0x38`, node tree `+0xd0` | candidate |
 | Game object list head | `.data` `0xbb7bf0` | `{next, prev}`; node at `obj+8`, `node[2]` = obj; walked by `0x245920`, `0x30fdd0`, `0x20e400` ([ai.md](ai.md#finding-them)) | candidate |
 | Class info `kexActor` / `kexPlatformComponent` | `.data` `0xb0b4b0` / `0xb14a40` | `{factory, id (run time), name, 0, parent}`; returned by vtable slot 0 (`0x220b60`, `0x30f360`) | candidate |
+| `SelectWeapon(kexPlayer *, int index)` | `0x3792e0` | Called by `weapon` `0x259210`, `weapnext` `0x2595a0`, fire handler `0x37a930`; checks count, MP/land/water flags; writes `+0x1b4` = index, `+0x1bc` = 10 | candidate |
+| `Player_CreateWeapons(kexPlayer *)` | `0x285290` | `pWeapon.cpp` asserts; entry `i` from weapon def `i`; parses `allowUnderwater`/`allowLand`/`allowMultiplayer` into weapon `+0x31a`, `slot` into `+0x334` | candidate |
+| Weapon slot lists | `.data` `0xb550e0` | 12 pointers to `int` lists ending in -1; read by `weaponslot` `0x259c2e` | candidate |
+| Multiplayer flag | `.data` `0xbb7c09` | u8; gates `allowMultiplayer` (0x4) in `0x3792e0`, `0x37a930`, `0x2595a0` | candidate |
+| Posture def parser | `0x2827c0` | `frontspeed` +0, `backspeed` +4, `sidespeed` +8, `bobspeed` +0xc, `viewHeight` +0x10 (44), `minPitch` +0x14 (-90), `maxPitch` +0x18 (90), `turnFactor` +0x1c (1); copied to puppet `+0x458` (Look reads `+0x46c..+0x474`, movement `+0x458`/`+0x45c`/`+0x464`) | candidate |
 | Region flag names (editor table) | `.data` `0x9f3fb0` | 32-byte records `{u32 category, char *name, u32 bit, u32 word}`; word 1 = set `+0`, word 6 = set `+4` (category 0x1xx) / `+6` (0x2xx); [ai.md](ai.md#region-and-set-flags) | candidate |
 
 ## Structures
@@ -126,3 +137,4 @@ Record a layout as a table of offset, size, type, meaning and evidence per field
 | `kexPlatformComponent` | 0x140 | [ai.md](ai.md#kexplatformcomponent) | Property registrations `0x30db70`..`0x30edf0`; save/load `0x30f450`/`0x30f690` | candidate |
 | `kexActor` component slots | | `+0x170` array, `+0x17c` count; `+0x188` world .. `+0x1b0` platform, `+0x1b8` mode state ([ai.md](ai.md#finding-them)) | `0x2224b0` | candidate |
 | `CF_*` clip flags | u32 | [ai.md](ai.md#route-search) | Script enum `EnumClipFlags` values (`r9d` at each registration, `0x29d3f7`...) | candidate |
+| `kClipInfo` (trace result) | 0x88 | [ai.md](ai.md#line-of-sight-hitscan) | Script type `kClipInfo` (size `r8d` 0x88 at `0x2949de`), properties at `0x294b35`, `0x296da1`..`0x296f2d`; init in `0x329bd0` | confirmed (run 2026-12-07: bots see each other eye to chest with clip 0x10400, result 0 or 4, and walls hide them) |

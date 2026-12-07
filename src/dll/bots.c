@@ -36,7 +36,7 @@ typedef struct {
 	unsigned goal_tic; /* tic the goal was picked */
 	float last_pos[3]; /* for the stuck check */
 	unsigned stuck; /* seconds without progress */
-	unsigned reached, dropped, stuck_secs, refused, deaths; /* stats; refused: goals with no route */
+	unsigned reached, dropped, stuck_secs, refused, deaths, chases; /* stats; refused: goals with no route */
 	float travelled;
 	int path[PATH_MAX]; /* regions from where the route was planned to the goal */
 	int path_len, path_pos;
@@ -129,7 +129,7 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 {
 	bot_nav_t *nv = &g_nav[id];
 	uint8_t *host = *(uint8_t **)(t2b_player(0) + PL_PUPPET);
-	float *pos = (float *)(pup + ACT_ORIGIN), target[3], dist, turn;
+	float *pos = (float *)(pup + ACT_ORIGIN), target[3], chase[3], dist, turn;
 	uint8_t *mc = *(uint8_t **)(pup + ACT_MOVEMENT);
 	uint32_t clip = mc ? *(uint32_t *)(mc + MOVE_CLIP) : CF_CHARACTER;
 	int cur = t2b_nav_puppet_region(pup);
@@ -148,6 +148,16 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 	}
 	memcpy(nv->prev_pos, pos, sizeof nv->prev_pos);
 	nv->prev_region = cur;
+	/* Chase an enemy that went out of sight to where it was last seen. */
+	if (!g_follow && t2b_fight_lost(id, chase)) {
+		memcpy(nv->goal, chase, sizeof nv->goal);
+		if (replan(nv, cur)) {
+			nv->have_goal = 1;
+			nv->goal_tic = n;
+			nv->stuck = 0;
+			nv->chases++;
+		}
+	}
 	if (g_follow) {
 		if (!host)
 			return;
@@ -271,8 +281,8 @@ static void log_stats(int id, unsigned n)
 	uint8_t *pup = *(uint8_t **)(t2b_player(id) + PL_PUPPET);
 	int cur = pup ? t2b_nav_puppet_region(pup) : -1, reach = cur >= 0 ? t2b_nav_plan(cur, -1, NULL, 0) : 0;
 
-	t2b_log("bot %d: %u s: goals reached %u dropped %u refused %u, stuck %u s, died %u, travelled %.0f; "
-	        "region %d reaches %d of %d", id, n / 60, nv->reached, nv->dropped, nv->refused, nv->stuck_secs, nv->deaths,
+	t2b_log("bot %d: %u s: goals reached %u dropped %u refused %u, chases %u, stuck %u s, died %u, travelled %.0f; "
+	        "region %d reaches %d of %d", id, n / 60, nv->reached, nv->dropped, nv->refused, nv->chases, nv->stuck_secs, nv->deaths,
 	        nv->travelled, cur, reach, *(int *)T2B_VA(RVA_REGION_COUNT));
 	char v[16];
 
@@ -301,8 +311,8 @@ static void write_cmd(int id)
 			bot_nav_t *nv = &g_nav[id];
 
 			nv->deaths++;
-			/* Falls and traps carry no flag: avoid where this route went wrong. */
-			if (nv->have_goal && nv->path_len) {
+			/* Falls and traps carry no flag: avoid where this route went wrong, unless it was a fight. */
+			if (nv->have_goal && nv->path_len && !t2b_fight_recent(id, n)) {
 				t2b_nav_deadly(nv->path[nv->path_pos]);
 				if (nv->path_pos + 1 < nv->path_len)
 					t2b_nav_deadly(nv->path[nv->path_pos + 1]);
@@ -315,9 +325,11 @@ static void write_cmd(int id)
 		*(uint16_t *)(p + CMD_BUTTONS) = (n % 20) < 5 ? BTN_ATTACK : 0;
 		g_nav[id].have_goal = 0;
 		g_nav[id].prev_region = -1;
+		t2b_fight_reset(id);
 		return;
 	}
 	steer(id, p, pup, n);
+	t2b_fight(id, p, pup, n);
 }
 
 /* Runs after the engine copied the local commands into the players, before the world tic. */

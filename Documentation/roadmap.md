@@ -7,8 +7,8 @@ Only the user accepts a milestone. A lot is done when its check has run, not whe
 | M0 | Reconnaissance, repository, tools, docs | Done ([report](implementation/reports/m0_recon.md)) |
 | M1 | Loader: launcher, DLL injection, build check, hooks, our log and console command | Done, awaiting acceptance ([report](implementation/reports/m1_loader.md)) |
 | M2 | One puppet bot: an extra local player driven by synthesized input, no viewport | Next |
-| M3 | Navigation: routes from the engine's pathfinder, followed by inputs | In progress |
-| M4 | Deathmatch brain: sight, aim, fire, weapon choice, items, respawn | |
+| M3 | Navigation: routes from the engine's pathfinder, followed by inputs | N5 parked with open items |
+| M4 | Deathmatch brain: sight, aim, fire, weapon choice, items, respawn | In progress |
 | M5 | Other modes (TDM, Frag Tag, LMS, InstaRok, Raptor-Fest), map rotation, skill levels | |
 | M6 | Hosting with bots in a private online lobby; package and release | |
 
@@ -47,3 +47,15 @@ P5 decides the fallback: if extra local players cannot join hosted network games
 | N5 | Jumps, ladders, water and hazards along links | Roams the 15 MP maps; stuck count per map |
 
 State 2026-12-07: N1 done ([ai](engine/ai.md)); N2 `bot route` works (not yet compared with `showregioninfo`); N3 follows the host across one map. N4 roams region centroids: in 5 minutes on N64 Endangered Species, 23 goals reached, 4 dropped, 62 000 units travelled, never stuck for good (jump at 2 s, strafe at 4 s, drop the goal at 6 s or after 30 s). Every dropped goal lay on one raised ledge (z 306 near 137..342, -1007..-836): the bot circles below it near (860 -1200 0), so its route needs a lift or a jump up (N5). N5: the search climbs Wall regions (routes up cliffs); routes rising across walls are now refused unless a wall is Climb or Ladder, which took 5-minute stuck time from 32 s to 2 s on this map ([ai](engine/ai.md#runs-2026-12-07-n5)). Lifts (`kexPlatformComponent`) are mapped; across all 15 MP maps only City-5 has one, and it does not travel. A 3-minute roam on every map ([ai](engine/ai.md#runs-2026-12-07-all-mp-maps)) found goals on Wall regions (fixed: roam goals skip walls), no route out of Harbor-9's spawn room, and a launcher on Mosh Crypt the bot cannot finish. `FindPath` stops after 200 regions, so bots now plan whole routes themselves (A* over the region graph with step, jump and climb rules, learned teleporters; [ai](engine/ai.md#runs-2026-12-07-own-planner)): on Harbor-9 the bot leaves the spawn room up its ladder and reaches 2051 of 2291 regions. Bots avoid Damage regions and the regions where one of them died. With the planner on all 15 maps ([ai](engine/ai.md#runs-2026-12-07-planner-on-all-mp-maps)), 12 maps run with under 10 s stuck in 3 minutes; open are swimming (City-4: 91 s motionless in a pool), one-way drops into areas the planner cannot leave (H2 Whoa!, Escheria, Lair of Oblivion, where part of it is a step test that reads a drop as too high), a ladder on Moonlit Mayhem, and routes longer than the 30 s goal timeout on the large maps.
+
+## M4 deathmatch brain
+
+| Lot | Scope | Check |
+|---|---|---|
+| D1 | Enemies: other players present, in game and alive; line of sight through an engine trace | Log lists each visible enemy per second; walls hide them |
+| D2 | Aim and fire: turn and pitch toward a visible enemy, fire when on target | Two bots damage each other; frags counted |
+| D3 | Respawn and fight-or-roam: chase an enemy last seen, roam otherwise | 5-minute bot match: frags on both sides, no idle bot |
+| D4 | Weapon choice: switch to the best owned weapon with ammo for the range | Bots use more than their starting weapon |
+| D5 | Items: route to weapons, ammo and health by need | Bots pick up items; fewer empty-weapon tics |
+
+State 2026-12-07: D1-D3 work (`src/dll/fight.c`). Each bot scans the other players every 6 tics and takes the nearest one `HitScan` shows from its eye ([ai](engine/ai.md#line-of-sight-hitscan)), turns and pitches toward its chest while keeping its route's move direction (it strafes), and fires 10-tic bursts when within 0.15 rad. An enemy that drops out of sight becomes a goal at its last-seen point; a death in a fight no longer marks route regions deadly. 3 bots on N64 Endangered Species for 3 minutes: 14, 17 and 13 kills, 12, 9 and 9 deaths, 5-8 chases each, 2-5 s stuck. Bots switch weapons only by the engine's auto-switch on pickup (D4); they do not lead moving targets.

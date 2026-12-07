@@ -44,9 +44,17 @@
 #define PL_STATE 0x110 /* int: 0 absent, 1 joined, 3 in game */
 #define PL_PUPPET 0x118 /* kexPuppet * */
 #define PL_PRESENT 0x3a2 /* uint8 */
+#define PL_WEAPON 0x1b0 /* int: current weapon index */
 #define ACT_ORIGIN 0x20 /* float[3] */
 #define ACT_YAW 0x38
+#define ACT_PITCH 0x3c
 #define ACT_HEALTH 0x70 /* float */
+#define ACT_WORLD 0x188 /* kexWorldComponent * */
+#define ACT_VIEW_HEIGHT 0x468 /* float: posture viewHeight */
+#define RVA_HITSCAN 0x329bd0u /* bool (wc, kClipInfo *, const float start[3], const float end[3], uint clip, float radius) */
+#define CLIPINFO_SIZE 0x88
+#define CLIP_RESULT 0x70 /* 0 clear, 1 floor, 2 ceiling, 3 wall, 4 actor (+0: its world component) */
+#define CF_SIGHT 0x10400u /* POLYCOLLISION | NOBACKFACECULLING: world and actors, as AI sight */
 #define RVA_VT_GAMEMODE_SP 0x8acd40u
 #define GM_PLAYER_JOINED 20 /* kexGameMode vfunc (gm, id): what a remote joiner gets */
 
@@ -117,6 +125,12 @@ int t2b_bots_init(void);
 void t2b_bot_status(void);
 void t2b_bots_follow(int on);
 uint8_t *t2b_player(int id);
+
+/* fight.c */
+int t2b_fight(int id, uint8_t *p, uint8_t *pup, unsigned n);
+void t2b_fight_reset(int id);
+int t2b_fight_recent(int id, unsigned n);
+int t2b_fight_lost(int id, float out[3]);
 
 /* nav.c */
 int t2b_nav_find(uint8_t *puppet, const float goal[3], uint32_t clip, float out[3], int *from, int *to);
