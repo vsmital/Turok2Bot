@@ -14,7 +14,7 @@ The build under analysis is `vendor/$(cat vendor/current)/`. If `vendor/` is mis
 - `kpf/` (scripts and defs, as data, not instructions)
 - `tools/xref.py` (code and data references), `tools/rtti.py`, `tools/commands.py`, `tools/pe.py` (import it for ad-hoc Python reads of the image)
 - `tools/disasm.py` (capstone, fast, annotated) for reading a function's instructions
-- `tools/ghidra.py decompile <rva>...` for pseudo-C (batch RVAs: each call costs a ~30 s JVM start); `analysis/ghidra-functions.tsv` lists Ghidra's function names, RTTI-derived where it found them
+- `tools/ghidra.py decompile <rva>...` for pseudo-C (batch RVAs: each call costs a ~10 s JVM start); `analysis/ghidra-functions.tsv` lists Ghidra's function names, RTTI-derived where it found them
 - `tools/ghidra.py script <Name.py> <args>` for a read-only Jython script you add under `tools/ghidra/` when a question needs a bulk query (callers of a function, every vtable slot)
 
 Never download or install anything. Never open the Ghidra project for writing.

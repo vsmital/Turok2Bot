@@ -9,6 +9,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LINK = re.compile(r'\[[^\]]*\]\(([^)\s]+)\)')
+CODE = re.compile(r'`[^`\n]*`')
 PATH = re.compile(r'`((?:tools|Documentation|\.claude)/[\w./-]+)`')
 
 
@@ -30,7 +31,7 @@ def main():
                 continue
             p = os.path.join(dp, f)
             text = open(p, encoding='utf-8').read()
-            for m in LINK.finditer(text):
+            for m in LINK.finditer(CODE.sub('``', text)):
                 t = m.group(1)
                 if re.match(r'[a-z]+:', t):
                     continue

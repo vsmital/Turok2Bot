@@ -32,8 +32,8 @@ python tools/xref.py $B/Turok2.exe -s 'regex'   # code and data references to ma
 python tools/xref.py $B/Turok2.exe 0x35a340      # references to an RVA
 grep kexPuppet $B/analysis/rtti.tsv          # class -> vtable, bases
 python tools/disasm.py $B/Turok2.exe 0x35a340    # capstone, targets annotated (fast)
-python tools/ghidra.py import                # once per build: Ghidra project in $B/ghidra/ (about an hour)
-python tools/ghidra.py decompile 0x35a340 0xa3ef0 -o out/dec.c   # pseudo-C (~30 s JVM start per call)
+python tools/ghidra.py import                # once per build: Ghidra project in $B/ghidra/ (tens of minutes)
+python tools/ghidra.py decompile 0x35a340 0xa3ef0 -o out/dec.c   # pseudo-C (~10 s JVM start per call)
 python tools/check-docs.py                   # relative links and paths in the docs
 ```
 

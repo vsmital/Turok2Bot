@@ -22,7 +22,7 @@ Creates `vendor/<buildid>/` with a copy of `Turok2.exe`, `build.json` (Steam bui
 | `functions.tsv` | begin and end RVA of every function in `.pdata` |
 | `kpf-index.tsv` | every file in `game.kpf` with its size |
 
-Then `python tools/ghidra.py import` builds the Ghidra project `vendor/<buildid>/ghidra/` and `analysis/ghidra-functions.tsv` (RVA, size, name); it runs for about an hour.
+Then `python tools/ghidra.py import` builds the Ghidra project `vendor/<buildid>/ghidra/` and `analysis/ghidra-functions.tsv` (RVA, size, name); it runs for tens of minutes and needs about 6 GB of heap.
 
 `vendor/current` names the build the docs refer to. Run it again after every game update and compare with [engine/binary.md](engine/binary.md).
 
