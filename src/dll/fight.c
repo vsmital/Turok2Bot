@@ -2,6 +2,7 @@
 #include <math.h>
 #include <string.h>
 
+typedef void (*select_weapon_fn)(void *player, int index);
 typedef char (*hitscan_fn)(void *wc, void *out, const float *start, const float *end, uint32_t clip, float radius);
 
 typedef struct {
@@ -11,6 +12,7 @@ typedef struct {
 	unsigned fire_tics;
 	int logged;
 	int lost; /* enemy just went out of sight: chase where it was */
+	float range; /* distance to the enemy, 0 when none */
 } fight_t;
 
 static fight_t g_fight[MAX_PLAYERS];
@@ -148,10 +150,12 @@ int t2b_fight(int id, uint8_t *p, uint8_t *pup, unsigned n)
 			enemy_gone(id, f, f->enemy);
 		f->enemy = -1;
 		f->fire_tics = 0;
+		f->range = 0.0f;
 		return 0;
 	}
 	eye(pup, a);
 	chest(e, b);
+	f->range = dist3(a, b);
 	f->seen_tic = n;
 	memcpy(f->seen_at, e + ACT_ORIGIN, 12);
 	h = sqrtf((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1]));
@@ -209,4 +213,43 @@ void t2b_fight_reset(int id)
 	g_fight[id].enemy = -1;
 	g_fight[id].fire_tics = 0;
 	g_fight[id].lost = 0;
+}
+
+/* Weapon indices (players.md, Weapons) best first; splash weapons only at range, Nuke and PFM never. */
+static const int g_near[] = {9, 8, 19, 28, 10, 25, 11, 31, 5, 4, 3, 24, 6, 7, 27, 2, 20, 1, 0, 23, -1};
+static const int g_far[] = {16, 26, 13, 32, 10, 25, 28, 11, 31, 3, 15, 29, 5, 9, 8, 4, 24, 6, 7, 27, 2, 20, 19, 1, 0, 23, -1};
+
+static int usable(uint8_t *p, int i)
+{
+	uint8_t *entries = *(uint8_t **)(p + PL_WEAPONS), *w, *ammo, *def;
+
+	if (!entries || i >= *(int *)(p + PL_WEAPON_COUNT))
+		return 0;
+	w = entries + (size_t)i * WEAPON_ENTRY_SIZE;
+	if (!w[WENT_OWNED] || !*(uint8_t **)w || !(*(uint16_t *)(*(uint8_t **)w + WPN_FLAGS) & WPN_ALLOW_MP))
+		return 0;
+	ammo = *(uint8_t **)(w + WENT_AMMO);
+	if (!ammo)
+		return 1;
+	def = *(uint8_t **)(ammo + AMMO_DEF);
+	return (def && def[AMMODEF_RECHARGE]) || *(int *)ammo > 0;
+}
+
+/* Twice a second: switch to the best usable weapon for the enemy's range. */
+void t2b_fight_weapon(int id, uint8_t *p, unsigned n)
+{
+	fight_t *f = &g_fight[id];
+	const int *list = f->range > 0.0f && f->range < 350.0f ? g_near : g_far;
+	int cur = *(int *)(p + PL_WEAPON);
+
+	if (n % 30 || *(int *)(p + PL_WEAPON_PENDING) >= 0)
+		return;
+	for (; *list >= 0; list++)
+		if (usable(p, *list)) {
+			if (*list != cur) {
+				t2b_log("bot %d: weapon %d -> %d (range %.0f)", id, cur, *list, f->range);
+				((select_weapon_fn)T2B_VA(RVA_SELECT_WEAPON))(p, *list);
+			}
+			return;
+		}
 }

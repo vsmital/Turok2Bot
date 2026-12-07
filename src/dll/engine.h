@@ -44,7 +44,18 @@
 #define PL_STATE 0x110 /* int: 0 absent, 1 joined, 3 in game */
 #define PL_PUPPET 0x118 /* kexPuppet * */
 #define PL_PRESENT 0x3a2 /* uint8 */
+#define PL_WEAPONS 0x198 /* weapon entries, one per weaponInfo def */
+#define PL_WEAPON_COUNT 0x1a4
 #define PL_WEAPON 0x1b0 /* int: current weapon index */
+#define PL_WEAPON_PENDING 0x1b4 /* int: -1 none */
+#define WEAPON_ENTRY_SIZE 0x20
+#define WENT_OWNED 0x8 /* u8 */
+#define WENT_AMMO 0x10 /* ammo *: int count at +0; null for weapons without ammo */
+#define AMMO_DEF 0x8
+#define AMMODEF_RECHARGE 0x40 /* u8 bRecharge */
+#define WPN_FLAGS 0x31a /* u16 */
+#define WPN_ALLOW_MP 0x4
+#define RVA_SELECT_WEAPON 0x3792e0u /* void (kexPlayer *, int index): sets the pending weapon */
 #define ACT_ORIGIN 0x20 /* float[3] */
 #define ACT_YAW 0x38
 #define ACT_PITCH 0x3c
@@ -131,6 +142,7 @@ int t2b_fight(int id, uint8_t *p, uint8_t *pup, unsigned n);
 void t2b_fight_reset(int id);
 int t2b_fight_recent(int id, unsigned n);
 int t2b_fight_lost(int id, float out[3]);
+void t2b_fight_weapon(int id, uint8_t *p, unsigned n);
 
 /* nav.c */
 int t2b_nav_find(uint8_t *puppet, const float goal[3], uint32_t clip, float out[3], int *from, int *to);

@@ -292,6 +292,14 @@ static void log_stats(int id, unsigned n)
 		t2b_nav_explain(atoi(v));
 }
 
+static int on_route(const bot_nav_t *nv, int region)
+{
+	for (int k = nv->path_pos > 0 ? nv->path_pos - 1 : 0; k < nv->path_len && k <= nv->path_pos + 2; k++)
+		if (nv->path[k] == region)
+			return 1;
+	return 0;
+}
+
 /* The world tic reads each player's command from its first 0x88 bytes. */
 static void write_cmd(int id)
 {
@@ -311,8 +319,9 @@ static void write_cmd(int id)
 			bot_nav_t *nv = &g_nav[id];
 
 			nv->deaths++;
-			/* Falls and traps carry no flag: avoid where this route went wrong, unless it was a fight. */
-			if (nv->have_goal && nv->path_len && !t2b_fight_recent(id, n)) {
+			/* Falls and traps carry no flag: avoid where this route went wrong. Dying on the route
+			 * itself, or in a fight, is no fall. */
+			if (nv->have_goal && nv->path_len && !t2b_fight_recent(id, n) && !on_route(nv, t2b_nav_puppet_region(pup))) {
 				t2b_nav_deadly(nv->path[nv->path_pos]);
 				if (nv->path_pos + 1 < nv->path_len)
 					t2b_nav_deadly(nv->path[nv->path_pos + 1]);
@@ -330,6 +339,7 @@ static void write_cmd(int id)
 	}
 	steer(id, p, pup, n);
 	t2b_fight(id, p, pup, n);
+	t2b_fight_weapon(id, p, n);
 }
 
 /* Runs after the engine copied the local commands into the players, before the world tic. */
