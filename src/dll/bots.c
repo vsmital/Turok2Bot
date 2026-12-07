@@ -36,12 +36,13 @@ typedef struct {
 	unsigned goal_tic; /* tic the goal was picked */
 	float last_pos[3]; /* for the stuck check */
 	unsigned stuck; /* seconds without progress */
-	unsigned reached, dropped, stuck_secs, refused; /* stats; refused: goals with no route */
+	unsigned reached, dropped, stuck_secs, refused, deaths; /* stats; refused: goals with no route */
 	float travelled;
 	int path[PATH_MAX]; /* regions from where the route was planned to the goal */
 	int path_len, path_pos;
 	unsigned off_path; /* tics outside the next few path regions */
 	unsigned jump_tics; /* tics left to hold jump */
+	float hist[3][3]; /* origin each of the last 3 seconds */
 	float prev_pos[3]; /* last tic's origin and region, to spot teleports */
 	int prev_region;
 } bot_nav_t;
@@ -139,7 +140,7 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 	if (cur < 0)
 		return;
 	if (nv->prev_region >= 0 && dist2d(pos, nv->prev_pos) > 400.0f) {
-		t2b_nav_teleporter(nv->prev_region, cur);
+		t2b_nav_teleporter(nv->prev_region, cur, nv->prev_pos);
 		t2b_log("bot %d: teleported from region %d (%.0f %.0f %.0f) to (%.0f %.0f %.0f)", id, nv->prev_region,
 		        nv->prev_pos[0], nv->prev_pos[1], nv->prev_pos[2], pos[0], pos[1], pos[2]);
 		if (nv->have_goal && !replan(nv, cur))
@@ -193,13 +194,16 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 		drop_goal(id, nv, "no route");
 		return;
 	}
-	if (nv->path_pos + 1 < nv->path_len) {
+	if (t2b_nav_tele_point(nv->path[nv->path_pos], target)) {
+		/* In a teleporter's region: walk to where it fired, not on toward where it sends us. */
+	} else if (nv->path_pos + 1 < nv->path_len) {
 		/* Aim past wall regions at the next one a player stands on. */
 		int k = nv->path_pos + 1;
 
 		while (k + 1 < nv->path_len && k < nv->path_pos + 6 && t2b_nav_steep(nv->path[k]))
 			k++;
-		t2b_nav_centroid(nv->path[k], target);
+		if (!t2b_nav_tele_point(nv->path[k], target))
+			t2b_nav_centroid(nv->path[k], target);
 	} else {
 		memcpy(target, nv->goal, sizeof target);
 	}
@@ -238,7 +242,13 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 			t2b_log("bot %d: rose %.0f to (%.0f %.0f %.0f), wc flags %08x, in %s", id, dz, pos[0], pos[1], pos[2],
 			        wc ? *(uint32_t *)(wc + 0xd0) : 0, a);
 		}
-		nv->stuck = moved < 32.0f ? nv->stuck + 1 : 0;
+		/* Stuck: under 64 net in 3 s, so rocking in place counts too. */
+		{
+			float *old = nv->hist[(n / 60) % 3], ox = pos[0] - old[0], oy = pos[1] - old[1], oz = pos[2] - old[2];
+
+			nv->stuck = n >= 180 && sqrtf(ox * ox + oy * oy + oz * oz) < 64.0f ? nv->stuck + 1 : 0;
+			memcpy(old, pos, sizeof nv->hist[0]);
+		}
 		nv->stuck_secs += nv->stuck ? 1 : 0;
 		memcpy(nv->last_pos, pos, sizeof nv->last_pos);
 		if (nv->stuck)
@@ -261,8 +271,8 @@ static void log_stats(int id, unsigned n)
 	uint8_t *pup = *(uint8_t **)(t2b_player(id) + PL_PUPPET);
 	int cur = pup ? t2b_nav_puppet_region(pup) : -1, reach = cur >= 0 ? t2b_nav_plan(cur, -1, NULL, 0) : 0;
 
-	t2b_log("bot %d: %u s: goals reached %u dropped %u refused %u, stuck %u s, travelled %.0f; "
-	        "region %d reaches %d of %d", id, n / 60, nv->reached, nv->dropped, nv->refused, nv->stuck_secs,
+	t2b_log("bot %d: %u s: goals reached %u dropped %u refused %u, stuck %u s, died %u, travelled %.0f; "
+	        "region %d reaches %d of %d", id, n / 60, nv->reached, nv->dropped, nv->refused, nv->stuck_secs, nv->deaths,
 	        nv->travelled, cur, reach, *(int *)T2B_VA(RVA_REGION_COUNT));
 	char v[16];
 
@@ -284,6 +294,23 @@ static void write_cmd(int id)
 	if (!pup || *(int *)(p + PL_STATE) != 3)
 		return;
 	if (*(float *)(pup + ACT_HEALTH) <= 0.0f) {
+		if (g_nav[id].prev_region >= 0) {
+			char a[200];
+			float *o = (float *)(pup + ACT_ORIGIN);
+
+			bot_nav_t *nv = &g_nav[id];
+
+			nv->deaths++;
+			/* Falls and traps carry no flag: avoid where this route went wrong. */
+			if (nv->have_goal && nv->path_len) {
+				t2b_nav_deadly(nv->path[nv->path_pos]);
+				if (nv->path_pos + 1 < nv->path_len)
+					t2b_nav_deadly(nv->path[nv->path_pos + 1]);
+			}
+			t2b_nav_describe(t2b_nav_puppet_region(pup), a, sizeof a);
+			t2b_log("bot %d: died at (%.0f %.0f %.0f) in %s, last on route region %d", id, o[0], o[1], o[2], a,
+			        g_nav[id].path_len ? g_nav[id].path[g_nav[id].path_pos] : -1);
+		}
 		/* Respawn takes a fresh press. */
 		*(uint16_t *)(p + CMD_BUTTONS) = (n % 20) < 5 ? BTN_ATTACK : 0;
 		g_nav[id].have_goal = 0;

@@ -312,7 +312,7 @@ static int can_step(const uint8_t *a, int e, const uint8_t *b)
 	for (int i = 0; i < 3; i++)
 		back |= *(const uint8_t *const *)(b + 0xb8 + 8 * i) == a;
 	g_why = !back ? "one-way" : "flags";
-	if (!back || (fb & 6) == 2 || (fb & (0x80 | 0x100 | 0x4000 | 0x400000)) || (set && (*(const uint16_t *)(set + 6) & 2)))
+	if (!back || (fb & 6) == 2 || (fb & (0x80 | 0x100 | 0x4000 | 0x80000 | 0x400000)) || (set && (*(const uint16_t *)(set + 6) & 2)))
 		return 0;
 	if (climbable(a) || climbable(b))
 		return 1;
@@ -348,7 +348,8 @@ int t2b_nav_jump_edge(int ia, int ib, float mid[3])
 /* Teleporters, learned by the bots: nothing in the region data marks them. */
 #define TELE_MAX 64
 static int g_tele_src[TELE_MAX], g_tele_dst[TELE_MAX], g_teles;
-static uint8_t g_is_tele[PLAN_MAX];
+static float g_tele_pos[TELE_MAX][3]; /* where it fired */
+static uint8_t g_is_tele[PLAN_MAX], g_deadly[PLAN_MAX]; /* deadly: a bot died going through it */
 static void *g_tele_level; /* region array they belong to */
 
 static float g_cost[PLAN_MAX], g_key[3 * PLAN_MAX];
@@ -395,13 +396,14 @@ static void tele_check_level(void)
 {
 	if (g_tele_level != *(void **)T2B_VA(RVA_REGIONS)) {
 		memset(g_is_tele, 0, sizeof g_is_tele);
+		memset(g_deadly, 0, sizeof g_deadly);
 		g_teles = 0;
 		g_tele_level = *(void **)T2B_VA(RVA_REGIONS);
 	}
 }
 
-/* Entering region src sends a player to region dst. */
-void t2b_nav_teleporter(int src, int dst)
+/* At pos in region src a player was sent to region dst. */
+void t2b_nav_teleporter(int src, int dst, const float pos[3])
 {
 	tele_check_level();
 	if (src < 0 || src >= PLAN_MAX || dst < 0 || g_teles >= TELE_MAX)
@@ -409,9 +411,29 @@ void t2b_nav_teleporter(int src, int dst)
 	for (int i = 0; i < g_teles; i++)
 		if (g_tele_src[i] == src)
 			return;
+	memcpy(g_tele_pos[g_teles], pos, sizeof g_tele_pos[0]);
 	g_tele_src[g_teles] = src;
 	g_tele_dst[g_teles++] = dst;
 	g_is_tele[src] = 1;
+}
+
+void t2b_nav_deadly(int idx)
+{
+	tele_check_level();
+	if (idx >= 0 && idx < PLAN_MAX)
+		g_deadly[idx] = 1;
+}
+
+/* The point a teleporter in region idx fired at, if it is one. */
+int t2b_nav_tele_point(int idx, float out[3])
+{
+	tele_check_level();
+	for (int i = 0; i < g_teles; i++)
+		if (g_tele_src[i] == idx) {
+			memcpy(out, g_tele_pos[i], sizeof g_tele_pos[0]);
+			return 1;
+		}
+	return 0;
 }
 
 int t2b_nav_steep(int idx)
@@ -467,7 +489,7 @@ int t2b_nav_plan(int from, int to, int *path, int max)
 				} else {
 					b = *(uint8_t **)(a + 0xb8 + 8 * e);
 					nb = region_index(b);
-					if (!b || nb < 0 || nb >= count || !(kind = can_step(a, e, b)))
+					if (!b || nb < 0 || nb >= count || g_deadly[nb] || !(kind = can_step(a, e, b)))
 						continue;
 				}
 				if (g_closed[nb] == g_gen)
@@ -536,6 +558,8 @@ void t2b_nav_explain(int from)
 				continue;
 			if (g_is_tele[r])
 				g_why = "teleporter";
+			else if (g_deadly[nb])
+				g_why = "deadly";
 			else if (can_step(ra, e, rb))
 				g_why = "?";
 			t2b_nav_describe(r, a, sizeof a);

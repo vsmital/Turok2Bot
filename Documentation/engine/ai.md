@@ -276,4 +276,34 @@ One bot roaming for 3 minutes per map (local lobby, Rok Match), rule above in us
 - **Teleporters.** No region or set flag marks them (Harbor-9's lie in regions with set 0x40100040, the same as the floor around them). A bot that moves more than 400 in one tic while alive records the region it was in as a teleporter to the region it is in; the planner then leaves that region only by that link (cost 64). Harbor-9's basin around (-5600 400 -614) has no other way out: regions 2171 and 2166 there both send a player to (-5673 6492 10).
 - **Harbor-9**, 3 minutes from the spawn room (region 1080): the planner reaches 2051 of 2291 regions; first goal (z 614) in 6.6 s, up the ladder (regions 1233/1234, set Ladder, `WCF_AT_CLIMBING_SURFACE` set while on it); 9 reached, 2 dropped, 1 s stuck, 52 775 travelled (with `FindPath`: 73 goals inside the room, 7 543 travelled). From region 148 (a sunken spot at z 0 near (-8836 1330)) the only ways out are Wall regions 96-98 high, which need the jump.
 - **N64 Endangered Species**, 3 minutes: the planner reaches all 160 regions; 36 reached, 0 dropped, 0 refused, 2 s stuck, 57 042 travelled.
+- **Hazards.** N64 Vulcan's Forge's pits are regions with Damage (0x80000; set 0x40180000); the planner refuses them. The bot still fell in from the regions beside them (35 deaths in 3 minutes), so a bot that dies marks the route region it was in and the next one deadly, and the planner avoids both for the rest of the level: 2 deaths. The marks also close the only bridge, so reach falls from 421 to 95 regions. A combat death would mark its regions the same way.
+- **Stuck** is now under 64 units of net movement over 3 s: a bot rocking between two regions reset the earlier per-second counters.
+- **Teleporter regions** are left by walking to the point where the teleporter fired, not toward its destination.
+
+## Runs (2026-12-07, planner on all MP maps)
+
+One bot roaming for 3 minutes per map, as in the `FindPath` series above; logs `*-planner*.log` in `out/runs/20261207-n5-maps/`. Reach is the planner's count from where the bot stood at 180 s.
+
+| Map | Reached | Dropped (30 s / no route / stuck) | Refused | Stuck s | Died | Travelled | Reach |
+|---|---|---|---|---|---|---|---|
+| N64 Experimentata | 5 | 4 (4/0/0) | 12 | 2 | 0 | 56 523 | 339 of 739 |
+| N64 Moonlit Mayhem | 6 | 3 (3/0/0) | 0 | 21 | 0 | 40 870 | 311 of 325 |
+| N64 Endangered Species | 33 | 0 | 0 | 3 | 0 | 54 829 | 160 of 160 |
+| N64 Vulcan's Forge | 44 | 1 (0/1/0) | 141 | 5 | 2 | 56 633 | 95 of 421 |
+| N64 H2 Whoa! | 40 | 0 | 136 | 4 | 0 | 69 258 | 49 of 265 |
+| N64 Escheria | 13 | 4 (4/0/0) | 21 | 15 | 0 | 41 143 | 74 of 288 |
+| N64 Mosh Crypt | 24 | 1 (1/0/0) | 17 | 7 | 0 | 61 844 | 150 of 265 |
+| N64 Crazy Eight | 25 | 0 | 0 | 4 | 0 | 66 949 | 213 of 213 |
+| N64 Bullseye | 26 | 0 | 0 | 5 | 0 | 62 757 | 218 of 218 |
+| PC City-4 | 13 | 16 (1/0/15) | 206 | 91 | 0 | 34 345 | 130 of 1240 |
+| PC City-5 | 10 | 1 (1/0/0) | 4 | 1 | 0 | 63 578 | 1556 of 2405 |
+| PC Marshes-5 | 4 | 4 (4/0/0) | 0 | 1 | 0 | 54 426 | 924 of 1165 |
+| PC Harbor-9 | 9 | 2 (1/1/0) | 12 | 4 | 0 | 58 419 | 2051 of 2291 |
+| Caverns | 11 | 0 | 0 | 8 | 0 | 64 217 | 678 of 700 |
+| Lair of Oblivion | 57 | 0 | 5137 | 7 | 0 | 23 812 | 7 of 866 |
+
+- Goals now spread over the whole map, so fewer are reached on the large maps; the 30 s drops on Experimentata, Marshes-5 and City-5 come with 1-2 s stuck and over 54 000 travelled: routes longer than the timeout.
+- **One-way drops.** On H2 Whoa!, Escheria and Lair of Oblivion the bot dropped into an area the planner cannot leave (49, 74 and 7 regions). H2's is enclosed by Wall regions rising 308. Lair's is refused partly wrongly: 525 (z 37/38/40) to 526 (z 11/38/37) reads "too high", although no point of 526 lies more than 1 above 525. Its 57 goals all lie inside those 7 regions.
+- **Water.** On City-4 the bot sank to the floor of a pool (region 74, flag Water, floor -1536) whose way out is a Climb wall (region 15, set Ladder) up to -1229, and stayed motionless there for 90 s: the bot does not swim.
+- **Ladders.** On Moonlit Mayhem the bot stood at the foot of region 323 (flags 0x8058, set Ladder, 0 to 310) from 120 s on without climbing it.
 
