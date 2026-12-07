@@ -1,4 +1,5 @@
 #include "engine.h"
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -26,66 +27,87 @@ static void *game_mode(void)
 	return *(void **)(game() + GAME_MODE);
 }
 
-/* Current weapon's state byte and primary ammo, from the fire handler 0x37a930; -1 if none. */
-static void weapon_state(uint8_t *p, int *state, int *ammo)
-{
-	int cur = *(int *)(p + 0x1b0), n = *(int *)(p + 0x1a4);
-	uint8_t *arr = *(uint8_t **)(p + 0x198), *w;
-	int *a;
+typedef struct {
+	float target[3]; /* next route point */
+	int have_target;
+	float last_pos[3]; /* for the stuck check */
+	unsigned stuck_since;
+} bot_nav_t;
 
-	*state = *ammo = -1;
-	if (!arr || cur < 0 || cur >= n)
-		return;
-	w = *(uint8_t **)(arr + (size_t)cur * 0x20);
-	a = *(int **)(arr + (size_t)cur * 0x20 + 0x10);
-	if (w)
-		*state = w[0x270];
-	if (a)
-		*ammo = *a;
+static bot_nav_t g_nav[MAX_PLAYERS];
+
+static float wrap_pi(float a)
+{
+	while (a > 3.14159265f)
+		a -= 6.2831853f;
+	while (a < -3.14159265f)
+		a += 6.2831853f;
+	return a;
 }
 
-static void log_weapon(int id)
+static float clampf(float v, float lim)
 {
-	static int last[MAX_PLAYERS][3], logged;
-	int st, am, cur = *(int *)(t2b_player(id) + 0x1b0);
+	return v > lim ? lim : v < -lim ? -lim : v;
+}
 
-	weapon_state(t2b_player(id), &st, &am);
-	if (logged < 80 && (st != last[id][0] || am != last[id][1] || cur != last[id][2])) {
-		logged++;
-		t2b_log("player %d: tic %u weapon %d state %d ammo %d buttons %04x", id, g_tics[1], cur, st,
-		        am, *(uint16_t *)(t2b_player(id) + CMD_BUTTONS));
+/* Follow the host: re-route every 15 tics, turn toward the next point, walk, jump when stuck. */
+static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
+{
+	bot_nav_t *nv = &g_nav[id];
+	uint8_t *host = *(uint8_t **)(t2b_player(0) + PL_PUPPET);
+	float *pos = (float *)(pup + ACT_ORIGIN), dx, dy, dist, turn;
+	uint8_t *mc = *(uint8_t **)(pup + ACT_MOVEMENT);
+
+	if (!host)
+		return;
+	if (n % 15 == 0) {
+		int from, to;
+		float next[3];
+		uint32_t clip = mc ? *(uint32_t *)(mc + MOVE_CLIP) : CF_CHARACTER;
+
+		nv->have_target = t2b_nav_find(pup, (float *)(host + ACT_ORIGIN), clip, next, &from, &to) > 0;
+		if (nv->have_target)
+			memcpy(nv->target, next, sizeof next);
+		if (n % 300 == 0)
+			t2b_log("bot %d: tic %u at (%.0f %.0f %.0f) region %d -> %d %s (%.0f %.0f %.0f)", id, n,
+			        pos[0], pos[1], pos[2], from, to, nv->have_target ? "next" : "no route", next[0],
+			        next[1], next[2]);
 	}
-	last[id][0] = st;
-	last[id][1] = am;
-	last[id][2] = cur;
+	if (!nv->have_target)
+		return;
+	dx = ((float *)(host + ACT_ORIGIN))[0] - pos[0];
+	dy = ((float *)(host + ACT_ORIGIN))[1] - pos[1];
+	if (dx * dx + dy * dy < 128.0f * 128.0f)
+		return;
+	dx = nv->target[0] - pos[0];
+	dy = nv->target[1] - pos[1];
+	dist = sqrtf(dx * dx + dy * dy);
+	/* The search moves on only once we are in the next region: walk through the point. */
+	turn = dist < 48.0f ? 0.0f : wrap_pi(atan2f(dx, dy) - *(float *)(pup + ACT_YAW));
+	*(float *)(p + CMD_YAW) = clampf(turn, 0.15f);
+	*(float *)(p + CMD_FORWARD) = fabsf(turn) < 0.8f ? 1.0f : 0.2f;
+	if (n % 60 == 0) {
+		float mx = pos[0] - nv->last_pos[0], my = pos[1] - nv->last_pos[1];
+
+		nv->stuck_since = mx * mx + my * my < 32.0f * 32.0f ? nv->stuck_since + 1 : 0;
+		memcpy(nv->last_pos, pos, sizeof nv->last_pos);
+		if (nv->stuck_since)
+			t2b_log("bot %d: stuck at (%.0f %.0f %.0f) for %u s", id, pos[0], pos[1], pos[2],
+			        nv->stuck_since);
+	}
+	if (nv->stuck_since && n % 60 < 4)
+		*(uint16_t *)(p + CMD_BUTTONS) |= BTN_JUMP;
 }
 
 /* The world tic reads each player's command from its first 0x88 bytes. */
 static void write_cmd(int id)
 {
-	uint8_t *p = t2b_player(id);
+	uint8_t *p = t2b_player(id), *pup = *(uint8_t **)(p + PL_PUPPET);
 	unsigned n = g_tics[id]++;
 
 	memset(p, 0, LOCAL_CMD_SIZE);
-	*(float *)(p + CMD_FORWARD) = 1.0f;
-	*(float *)(p + CMD_YAW) = 0.01f;
-	*(uint16_t *)(p + CMD_BUTTONS) = (n % 120) < 10 ? BTN_ATTACK : 0;
-	if (n % 600 == 0) {
-		uint8_t *pup = *(uint8_t **)(p + PL_PUPPET);
-		if (pup) {
-			uint8_t *host = *(uint8_t **)(t2b_player(0) + PL_PUPPET);
-
-			t2b_log("bot %d: tic %u at (%.0f %.0f %.0f) yaw %.2f health %.0f", id, n,
-			        *(float *)(pup + ACT_ORIGIN), *(float *)(pup + ACT_ORIGIN + 4),
-			        *(float *)(pup + ACT_ORIGIN + 8), *(float *)(pup + ACT_YAW),
-			        *(float *)(pup + ACT_HEALTH));
-			t2b_log("  bot owner %p (player %p) flags %08x move %u; host owner %p flags %08x move %u",
-			        *(void **)(pup + 0x228), p, *(uint32_t *)(pup + 0x230),
-			        *(uint16_t *)(pup + 0x3a0), host ? *(void **)(host + 0x228) : NULL,
-			        host ? *(uint32_t *)(host + 0x230) : 0, host ? *(uint16_t *)(host + 0x3a0) : 0);
-		} else
-			t2b_log("bot %d: tic %u, no puppet (state %d)", id, n, *(int *)(p + PL_STATE));
-	}
+	if (pup && *(int *)(p + PL_STATE) == 3)
+		steer(id, p, pup, n);
 }
 
 /* Runs after the engine copied the local commands into the players, before the world tic. */
@@ -94,8 +116,6 @@ static void pre_world_hook(void *a, void *b, void *c, void *d)
 	g_orig_pre_world(a, b, c, d);
 	for (int id = 0; id < MAX_PLAYERS; id++)
 		if (g_is_bot[id] && *(uint8_t *)(t2b_player(id) + PL_PRESENT)) {
-			log_weapon(0);
-			log_weapon(id);
 			write_cmd(id);
 		}
 }

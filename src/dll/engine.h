@@ -50,6 +50,21 @@
 #define RVA_VT_GAMEMODE_SP 0x8acd40u
 #define GM_PLAYER_JOINED 20 /* kexGameMode vfunc (gm, id): what a remote joiner gets */
 
+/* Pathfinder (Documentation/engine/ai.md) */
+#define RVA_PF_CTOR 0x2d1ee0u /* void (pf) */
+#define RVA_PF_DTOR 0x2d1f90u /* void (pf) */
+#define RVA_PF_FIND 0x2f29b0u /* bool (pf, actor, const float goal[3], region *goal, uint clip) */
+#define PF_SIZE 0x1af0
+#define PF_RESULT 0x1988 /* float[3]: next point along the route */
+#define PF_RESULT_REGION 0x1998
+#define RVA_WORLD 0xb145a0u /* kexWorldLocal g_world */
+#define WORLD_FIND_REGION 10 /* vtable slot: region *(world, void *, const float pos[3]) */
+#define RVA_REGIONS 0xb14608u /* region *: base of the region array */
+#define REGION_SIZE 0x188
+#define ACT_MOVEMENT 0x190 /* kMovementComponent *; +0xa0 clip flags */
+#define MOVE_CLIP 0xa0
+#define CF_CHARACTER 0x2a029009u
+
 #define VSLOT(obj, off) (*(void **)(*(uintptr_t *)(obj) + (off)))
 
 typedef struct t2b_cmd {
@@ -75,3 +90,8 @@ int t2b_bot_add(void);
 int t2b_bots_init(void);
 void t2b_bot_status(void);
 uint8_t *t2b_player(int id);
+
+/* nav.c */
+int t2b_nav_find(uint8_t *puppet, const float goal[3], uint32_t clip, float out[3], int *from, int *to);
+int t2b_nav_region(const float pos[3]);
+void t2b_nav_route_cmd(void);

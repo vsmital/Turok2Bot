@@ -36,6 +36,19 @@ Build 22373491 ([binary.md](binary.md)). RVAs; add the module base at run time. 
 | `kexPlatformApp::Print` | `0x1849d0` | vtable slot 44 (`+0x160`); takes a finished string | candidate |
 | `Cmd_map` (handler of `map`) | `0x252c90` | Usage `map <filename> <difficulty (optional)>`; refuses in netgames; sets the cheats flag (`[*0xb55008+8] |= 1`, "All achievements will be disabled") | candidate |
 | `LocalPlayer` accessors asserting `localnum < MAX_LOCALPLAYERS` | `0x2460b0`, `0x2461b0`, `0x2462a0`, `0x246330`, `0x246590`, `0x246680` | `xref.py` LEA hits on the assert string `0x89b920` | candidate |
+| `PathFinder_ctor(pf)` | `0x2d1ee0` | Called for `kexEnemyAIComponent+0xe8` and `+0x1f78` by the AI ctor `0x2d20f0`; zeroes 0x1968 bytes, numbers the 200 links | confirmed (run 2026-12-07) |
+| `PathFinder_dtor(pf)` | `0x2d1f90` | Called for the same two members by the AI dtor `0x2d23e0`; frees queue, bitmask, crossing state | confirmed (run 2026-12-07) |
+| `PathFinder_FindPath(pf, actor, const kVec3 *goal, region *goalRegion, uint clipFlags)` -> bool | `0x2f29b0` | Only caller `0x2efcbf` (`rcx = ai+0xe8`, `rdx = owner`, `r8 = &goal`, `r9 = region`, `[rsp+0x20] = flags`); asserts `m_cRegionMask.IsAllocated()` in `pathFinder.cpp`; result at `pf+0x1988`/`+0x1998` | confirmed (run 2026-12-07) |
+| `PathFinder_Expand(pf, 0, region)` | `0x2f20d0` | Called once by FindPath; asserts `m_pathFindStat.pNextLink < &m_pathFindStat.links[PATH_FIND_MAX_LINKS]`, `pRegion == m_pathFindStat.pTargetRegion` | candidate |
+| `Region_CanCross(state, wc, region, edge, const kVec3 *from, uint clipFlags)` | `0x21da70` | Called by Expand per neighbour; wraps `0x21a7d0`, which tests `CF_*` bits against region-set flags | candidate |
+| `Region_ContainsXY(region, const kVec3 *)` | `0x20ea60` | Three edge-normal half-plane tests on `+0x50`, `+0x78`, `+0xa0` | candidate |
+| `World_FindRegion(world, region *exclude, const kVec3 *pos)` | `0x2ba4d0` | `kexWorldLocal` vtable `0x8a4fb0` slot 10; asserts `node != nullptr` in `world.cpp`; nearest-centroid fallback | confirmed (run 2026-12-07) |
+| `World_RejectVisible(world, region *a, region *b)` | `0x2ba910` | Slot 12; asserts `nSource`/`nDest < m_regions.Length()`; true without a reject table | candidate |
+| Script `FindClosestRegion(const kVec3&)` | `0x2941c0` | Registered at `0x29462e`; `World_FindRegion(&g_world, 0, pos)` -> index or -1 | candidate |
+| `WorldComponent_NearPositionAndRegion(wc, const kVec3 *pos, kVec3 *out, uint clip)` -> region | `0x32af10` | Wrapped by script `kWorldComponent::GetNearPositionAndRegionIndex` `0x32b030` (default clip 0x20cc067) | candidate |
+| `kexEnemyAIComponent` move-to-target | `0x2ef8d0` | `enemyAITarget.cpp`; calls FindPath, writes `ai+0x1bd8` z and `ai+0x1bdc` yaw = `atan2f(dx, dy)` (`0x7c26e0`) | candidate |
+| `kexEnemyAIComponent` steering | `0x2f0ab0` | Reads `ai+0x1a70` (result point) or `ai+0x1bdc`; turns through `0x2db180` (writes owner `+0x38`) | candidate |
+| `kexEnemyAIComponent` ctor / dtor | `0x2d20f0` / `0x2d23e0` | Store vtable `0x8a7188` | candidate |
 
 Names in this table are ours unless a string in the binary gives them.
 
@@ -67,7 +80,15 @@ From `vendor/<build>/analysis/rtti.tsv`; see [classes.md](classes.md).
 | `kexPlayLoop` vtable slot 4 | `.rdata` `0x89f868` | holds `0x281710` | candidate |
 | `kexTurokGame` vtable slot 4 | `.rdata` `0x89c818` | holds `0x247700` | confirmed (hooked) |
 | `user_svc` (local user/sign-in service pointer) | `0xb55000` | Vtable calls `+0x18` busy(slot), `+0x20` signed-in(slot), `+0x50` sign-in(slot), `+0x68` pump; set at run time | candidate |
+| `g_world` (`kexWorldLocal`, static) | `.data` `0xb145a0` | Holds vtable `0x8a4fb0` in the file; regions `+0x68` (`0xb14608`), count `+0x74` (`0xb14614`), region sets `+0x50`, vertices `+0x38`, node tree `+0xd0` | candidate |
 
 ## Structures
 
-None yet. Record a layout as a table of offset, size, type, meaning and evidence per field.
+Record a layout as a table of offset, size, type, meaning and evidence per field.
+
+| Struct | Size | Layout | Evidence | Status |
+|---|---|---|---|---|
+| Pathfinder (`m_pathFindStat` owner) | 0x1af0 | [ai.md](ai.md#route-search) | AI fields resume at `+0x1bd8` = `0xe8 + 0x1af0`; crossing state `+0x19d8` spans 0x118 (`0x210c50`) | candidate |
+| Region | 0x188 | [ai.md](ai.md#regions) | Region loader `0x2b3250`; index = `(r - *0xb14608) / 0x188` everywhere | candidate |
+| Path link | 0x20 | region, parent link, depth, cost, index | Expand `0x2f20d0` writes `+0`, `+8`, `+0x10`, `+0x14` | candidate |
+| `CF_*` clip flags | u32 | [ai.md](ai.md#route-search) | Script enum `EnumClipFlags` values (`r9d` at each registration, `0x29d3f7`...) | candidate |

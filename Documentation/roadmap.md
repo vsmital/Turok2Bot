@@ -7,7 +7,7 @@ Only the user accepts a milestone. A lot is done when its check has run, not whe
 | M0 | Reconnaissance, repository, tools, docs | Done ([report](implementation/reports/m0_recon.md)) |
 | M1 | Loader: launcher, DLL injection, build check, hooks, our log and console command | Done, awaiting acceptance ([report](implementation/reports/m1_loader.md)) |
 | M2 | One puppet bot: an extra local player driven by synthesized input, no viewport | Next |
-| M3 | Navigation: routes from the engine's pathfinder, followed by inputs | |
+| M3 | Navigation: routes from the engine's pathfinder, followed by inputs | In progress |
 | M4 | Deathmatch brain: sight, aim, fire, weapon choice, items, respawn | |
 | M5 | Other modes (TDM, Frag Tag, LMS, InstaRok, Raptor-Fest), map rotation, skill levels | |
 | M6 | Hosting with bots in a private online lobby; package and release | |
@@ -35,3 +35,15 @@ Only the user accepts a milestone. A lot is done when its check has run, not whe
 State 2026-12-07: P2 done (join through `gameMode->vfunc[20]`), P3 walks, turns and fires (melee; jump not yet tried), P4 holds without extra work (no input-active flag, no view). Details in [players](engine/players.md#player-tick-host).
 
 P5 decides the fallback: if extra local players cannot join hosted network games, bots must become fake network clients, a much larger job.
+
+## M3 navigation
+
+| Lot | Scope | Check |
+|---|---|---|
+| N1 | Map the pathfinder: entry point, state, region and link layout | `engine/ai.md`, entries with evidence |
+| N2 | Region lookup for a position; `bot route` prints the route from the bot to the host | Route listed in the console, regions match `showregioninfo` |
+| N3 | Steer: turn toward the next route point and walk; re-route on arrival or when stuck | Bot reaches the host from across the map |
+| N4 | Roam: pick goals (spawn points, items) and keep moving | Bot roams a map for 5 minutes without sticking |
+| N5 | Jumps, ladders, water and hazards along links | Roams the 15 MP maps; stuck count per map |
+
+State 2026-12-07: N1 done ([ai](engine/ai.md)); N2 `bot route` works (not yet compared with `showregioninfo`); N3 follows the host across one map (re-route and stuck jump in place, stuck handling untested).
