@@ -152,6 +152,21 @@ int t2b_fight_lost(int id, float out[3]);
 void t2b_fight_weapon(int id, uint8_t *p, unsigned n);
 void t2b_fight_stats(int id, unsigned *shots, float *damage);
 
+/* skill.c */
+typedef struct {
+	float reaction; /* seconds from first sight to first shot */
+	float aim_error; /* degrees, a slowly wandering offset */
+	float turn; /* degrees per tic, at most */
+	float fire_cone; /* degrees off target still fired at */
+	float fov; /* degrees of view in which new enemies are noticed */
+	int lead; /* lead moving targets */
+	float strafe; /* 0..1 strength of combat strafing */
+	int detours; /* turn aside for needed pickups while roaming */
+} t2b_skill_t;
+const t2b_skill_t *t2b_skill(int id);
+void t2b_skill_reload(void);
+int t2b_config_int(const char *sec, const char *key, int def);
+
 /* items.c */
 int t2b_item_goal(int id, const float *skip, float out[3], float *worth);
 int t2b_item_count(void);
@@ -176,5 +191,6 @@ void t2b_nav_deadly(int idx);
 void t2b_nav_explain(int from);
 int t2b_nav_jump_edge(int ia, int ib, float mid[3]);
 void t2b_nav_centroid(int idx, float c[3]);
+int t2b_nav_safe_step(int from, const float pos[3], float x, float y);
 int t2b_nav_puppet_region(uint8_t *puppet);
 void t2b_nav_describe(int idx, char *buf, size_t n);

@@ -1,5 +1,6 @@
 #include "engine.h"
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 typedef void (*select_weapon_fn)(void *player, int index);
@@ -16,7 +17,13 @@ typedef struct {
 	unsigned shots, last_shot; /* bursts fired, tic of the last */
 	float damage, enemy_health; /* health the enemy lost within 1 s of a burst */
 	float vel[2]; /* enemy's smoothed horizontal velocity, units/s */
+	unsigned react_until; /* no shot before this tic: reaction time */
+	float err[2], err_goal[2]; /* aim error (yaw, pitch rad) wandering toward err_goal */
+	int strafe_dir; /* -1 left, 1 right */
+	unsigned strafe_until;
 } fight_t;
+
+#define DEG 0.017453293f
 
 static fight_t g_fight[MAX_PLAYERS];
 
@@ -86,24 +93,41 @@ static float dist3(const float *a, const float *b)
 }
 
 /* The nearest visible enemy, -1 if none. */
-static int pick_enemy(int id, uint8_t *pup)
+/* The nearest visible enemy, -1 if none. A new one must be within the field of view; the current one is
+ * kept while visible. */
+static int pick_enemy(int id, uint8_t *pup, int current, float fov)
 {
 	int best = -1;
-	float bd = 1e30f;
+	float bd = 1e30f, yaw = *(float *)(pup + ACT_YAW), *o = (float *)(pup + ACT_ORIGIN);
 
 	for (int k = 0; k < MAX_PLAYERS; k++) {
 		uint8_t *e = k == id ? NULL : alive_puppet(k);
-		float d;
+		float d, *eo, off;
 
 		if (!e)
 			continue;
-		d = dist3((float *)(pup + ACT_ORIGIN), (float *)(e + ACT_ORIGIN));
+		eo = (float *)(e + ACT_ORIGIN);
+		d = dist3(o, eo);
+		if (k != current && fov < 360.0f) {
+			off = atan2f(eo[0] - o[0], eo[1] - o[1]) - yaw;
+			while (off > 3.14159265f)
+				off -= 6.2831853f;
+			while (off < -3.14159265f)
+				off += 6.2831853f;
+			if (fabsf(off) > fov * 0.5f * DEG)
+				continue;
+		}
 		if (d < bd && visible(pup, e)) {
 			bd = d;
 			best = k;
 		}
 	}
 	return best;
+}
+
+static float frand(void)
+{
+	return (float)rand() / RAND_MAX * 2.0f - 1.0f;
 }
 
 static float wrap_pi(float a)
@@ -178,6 +202,43 @@ static void lead(fight_t *f, uint8_t *p, const float eye_pos[3], uint8_t *target
 	aim[2] += 0.5f * gravity * t * t;
 }
 
+/* Fighting movement: strafe across the enemy's line, close in from afar, back off when close. Close up
+ * it replaces steering; at range it adds the strafe to the route. Never steps where it could fall. */
+static void combat_move(int id, fight_t *f, const t2b_skill_t *sk, uint8_t *pup, float to_enemy, unsigned n,
+                        float mv[2])
+{
+	float *pos = (float *)(pup + ACT_ORIGIN), fx = sinf(to_enemy), fy = cosf(to_enemy), rx = fy, ry = -fx;
+	int cur = t2b_nav_puppet_region(pup);
+
+	(void)id;
+	if (sk->strafe <= 0.0f || cur < 0)
+		return;
+	if (n >= f->strafe_until || !f->strafe_dir) {
+		f->strafe_dir = rand() & 1 ? 1 : -1;
+		f->strafe_until = n + 25 + (unsigned)(rand() % 50);
+	}
+	for (int attempt = 0; attempt < 2; attempt++) {
+		float s = f->strafe_dir * sk->strafe, c, v[2], len;
+
+		c = f->range > 700.0f ? 0.0f : f->range < 250.0f ? -0.7f : 0.0f;
+		v[0] = c * fx + s * rx;
+		v[1] = c * fy + s * ry;
+		if (f->range > 700.0f) {
+			v[0] += mv[0];
+			v[1] += mv[1];
+		}
+		len = sqrtf(v[0] * v[0] + v[1] * v[1]);
+		if (len < 0.01f)
+			return;
+		if (t2b_nav_safe_step(cur, pos, pos[0] + v[0] / len * 64.0f, pos[1] + v[1] / len * 64.0f)) {
+			mv[0] = v[0] / (len > 1.0f ? len : 1.0f);
+			mv[1] = v[1] / (len > 1.0f ? len : 1.0f);
+			return;
+		}
+		f->strafe_dir = -f->strafe_dir; /* the other side, then steering's own move */
+	}
+}
+
 /* Out of sight: chase it unless it died. */
 static void enemy_gone(int id, fight_t *f, int enemy)
 {
@@ -196,14 +257,17 @@ int t2b_fight(int id, uint8_t *p, uint8_t *pup, unsigned n)
 	fight_t *f = &g_fight[id];
 	uint8_t *e;
 	float a[3], b[3], yaw = *(float *)(pup + ACT_YAW), pitch = *(float *)(pup + ACT_PITCH);
-	float want_yaw, want_pitch, dyaw, dpitch, fwd, side, move, rel, h;
+	float want_yaw, want_pitch, dyaw, dpitch, fwd, side, h, turn, ny, mv[2];
+	const t2b_skill_t *sk = t2b_skill(id);
 
 	if (n % 6 == 0) {
 		int prev = f->enemy;
 
-		f->enemy = pick_enemy(id, pup);
-		if (f->enemy != prev)
+		f->enemy = pick_enemy(id, pup, prev, sk->fov);
+		if (f->enemy != prev) {
 			f->vel[0] = f->vel[1] = 0.0f;
+			f->react_until = n + (unsigned)(sk->reaction * 60.0f);
+		}
 		if (f->enemy < 0 && prev >= 0)
 			enemy_gone(id, f, prev);
 	}
@@ -220,7 +284,7 @@ int t2b_fight(int id, uint8_t *p, uint8_t *pup, unsigned n)
 	eye(pup, a);
 	chest(e, b);
 	f->range = dist3(a, b);
-	if (!no_lead())
+	if (sk->lead && !no_lead())
 		lead(f, p, a, e, b);
 	{
 		float hp = *(float *)(e + ACT_HEALTH);
@@ -234,8 +298,15 @@ int t2b_fight(int id, uint8_t *p, uint8_t *pup, unsigned n)
 	h = sqrtf((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1]));
 	want_yaw = atan2f(b[0] - a[0], b[1] - a[1]);
 	want_pitch = -atan2f(b[2] - a[2], h); /* positive pitch looks down */
-	dyaw = wrap_pi(want_yaw - yaw);
-	dpitch = wrap_pi(want_pitch - pitch);
+	/* Aim error: an offset drifting toward a new random goal every half second. */
+	if (n % 30 == 0) {
+		f->err_goal[0] = frand() * sk->aim_error * DEG;
+		f->err_goal[1] = frand() * sk->aim_error * DEG * 0.6f;
+	}
+	for (int k = 0; k < 2; k++)
+		f->err[k] += (f->err_goal[k] - f->err[k]) * 0.08f;
+	dyaw = wrap_pi(want_yaw + f->err[0] - yaw);
+	dpitch = wrap_pi(want_pitch + f->err[1] - pitch);
 	if (!f->logged) {
 		f->logged = 1;
 		t2b_log("bot %d: sees %d at %.0f: eye %.0f, yaw %.2f want %.2f, pitch %.2f want %.2f rad", id, f->enemy,
@@ -244,17 +315,20 @@ int t2b_fight(int id, uint8_t *p, uint8_t *pup, unsigned n)
 	if (n % 60 == 0)
 		t2b_log("bot %d: fighting %d at %.0f, its health %.0f, ours %.0f, weapon %d, pitch %.2f want %.2f", id, f->enemy, dist3(a, b),
 		        *(float *)(e + ACT_HEALTH), *(float *)(pup + ACT_HEALTH), *(int *)(p + PL_WEAPON), pitch, want_pitch);
-	/* Keep steering's move direction while turning to face the enemy. */
+	turn = sk->turn * DEG;
+	/* Steering's move, as a world vector: forward is (sin yaw, cos yaw), right (cos yaw, -sin yaw). */
 	fwd = *(float *)(p + CMD_FORWARD);
 	side = *(float *)(p + CMD_SIDE);
-	move = sqrtf(fwd * fwd + side * side);
-	rel = atan2f(side, fwd) - clampf(dyaw, 0.3f);
-	*(float *)(p + CMD_FORWARD) = move * cosf(rel);
-	*(float *)(p + CMD_SIDE) = move * sinf(rel);
-	*(float *)(p + CMD_YAW) = clampf(dyaw, 0.3f);
-	*(float *)(p + CMD_PITCH) = clampf(dpitch, 0.3f);
+	mv[0] = fwd * sinf(yaw) + side * cosf(yaw);
+	mv[1] = fwd * cosf(yaw) - side * sinf(yaw);
+	combat_move(id, f, sk, pup, want_yaw, n, mv);
+	ny = yaw + clampf(dyaw, turn);
+	*(float *)(p + CMD_FORWARD) = clampf(mv[0] * sinf(ny) + mv[1] * cosf(ny), 1.0f);
+	*(float *)(p + CMD_SIDE) = clampf(mv[0] * cosf(ny) - mv[1] * sinf(ny), 1.0f);
+	*(float *)(p + CMD_YAW) = clampf(dyaw, turn);
+	*(float *)(p + CMD_PITCH) = clampf(dpitch, turn);
 	/* Fire in bursts while roughly on target: a weapon fires on a fresh press. */
-	if (fabsf(dyaw) < 0.15f && fabsf(dpitch) < 0.2f)
+	if (fabsf(dyaw) < sk->fire_cone * DEG && fabsf(dpitch) < sk->fire_cone * DEG * 1.3f && n >= f->react_until)
 		f->fire_tics++;
 	else
 		f->fire_tics = 0;

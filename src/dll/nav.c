@@ -425,6 +425,52 @@ void t2b_nav_deadly(int idx)
 }
 
 /* The point a teleporter in region idx fired at, if it is one. */
+static int contains_xy(const uint8_t *r, float x, float y)
+{
+	int pos = 0, neg = 0;
+
+	for (int k = 0; k < 3; k++) {
+		const float *a = vert(r, k), *b = vert(r, (k + 1) % 3);
+		float c = (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
+
+		pos |= c > 0.0f;
+		neg |= c < 0.0f;
+	}
+	return !(pos && neg);
+}
+
+/* Can a bot in region `from` at pos move to (x, y) without leaving walkable ground: through at most
+ * two walkable steps, no hazard, no learned death spot, and no drop of more than MAX_STEP? */
+int t2b_nav_safe_step(int from, const float pos[3], float x, float y)
+{
+	uint8_t *a, *b, *c;
+	float z0;
+
+	if (from < 0 || from >= *(int *)T2B_VA(RVA_REGION_COUNT) || from >= PLAN_MAX)
+		return 0;
+	__try {
+		a = region_at(from);
+		z0 = steep(a) ? pos[2] : floor_at(a, pos[0], pos[1]);
+		if (contains_xy(a, x, y))
+			return 1;
+		for (int i = 0; i < 3; i++) {
+			if (!(b = *(uint8_t **)(a + 0xb8 + 8 * i)) || g_deadly[region_index(b)] || can_step(a, i, b) != 1 || steep(b))
+				continue;
+			if (contains_xy(b, x, y))
+				return floor_at(b, x, y) > z0 - MAX_STEP;
+			for (int j = 0; j < 3; j++) {
+				if (!(c = *(uint8_t **)(b + 0xb8 + 8 * j)) || c == a || g_deadly[region_index(c)] ||
+				    can_step(b, j, c) != 1 || steep(c))
+					continue;
+				if (contains_xy(c, x, y))
+					return floor_at(c, x, y) > z0 - MAX_STEP;
+			}
+		}
+	} __except (1) {
+	}
+	return 0;
+}
+
 int t2b_nav_tele_point(int idx, float out[3])
 {
 	tele_check_level();

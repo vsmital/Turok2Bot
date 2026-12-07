@@ -204,7 +204,7 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 		        nv->path[nv->path_len - 1], dist2d(pos, nv->goal), nv->path_len);
 	}
 	/* A roaming bot turns aside for a pickup it now needs badly (hurt: health). */
-	if (!g_follow && nv->have_goal && !nv->item_goal && n % 120 == 60) {
+	if (!g_follow && nv->have_goal && !nv->item_goal && n % 120 == 60 && t2b_skill(id)->detours) {
 		float item[3], old[3], worth = 0.0f;
 
 		if (t2b_item_goal(id, nv->skip_tic && n - nv->skip_tic < 600 ? nv->skip : NULL, item, &worth) &&
@@ -305,7 +305,8 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 		{
 			float *old = nv->hist[(n / 60) % 3], ox = pos[0] - old[0], oy = pos[1] - old[1], oz = pos[2] - old[2];
 
-			nv->stuck = n >= 180 && sqrtf(ox * ox + oy * oy + oz * oz) < 64.0f ? nv->stuck + 1 : 0;
+			/* A fight holds its ground on purpose. */
+			nv->stuck = n >= 180 && sqrtf(ox * ox + oy * oy + oz * oz) < 64.0f && !t2b_fight_recent(id, n) ? nv->stuck + 1 : 0;
 			memcpy(old, pos, sizeof nv->hist[0]);
 		}
 		nv->stuck_secs += nv->stuck ? 1 : 0;
@@ -380,8 +381,9 @@ static void write_cmd(int id)
 					t2b_nav_deadly(nv->path[nv->path_pos + 1]);
 			}
 			t2b_nav_describe(t2b_nav_puppet_region(pup), a, sizeof a);
-			t2b_log("bot %d: died at (%.0f %.0f %.0f) in %s, last on route region %d", id, o[0], o[1], o[2], a,
-			        g_nav[id].path_len ? g_nav[id].path[g_nav[id].path_pos] : -1);
+			t2b_log("bot %d: died at (%.0f %.0f %.0f) in %s, last on route region %d%s", id, o[0], o[1], o[2], a,
+			        g_nav[id].path_len ? g_nav[id].path[g_nav[id].path_pos] : -1,
+			        t2b_fight_recent(id, n) ? ", in a fight" : "");
 		}
 		/* Respawn takes a fresh press. */
 		*(uint16_t *)(p + CMD_BUTTONS) = (n % 20) < 5 ? BTN_ATTACK : 0;
@@ -478,7 +480,7 @@ void t2b_bots_tic(int in_map, int level_tic)
 	char v[16];
 
 	if (g_auto < 0)
-		g_auto = GetEnvironmentVariableA("T2B_BOTS", v, sizeof v) ? atoi(v) : 0;
+		g_auto = GetEnvironmentVariableA("T2B_BOTS", v, sizeof v) ? atoi(v) : t2b_config_int("bots", "count", 0);
 	if (in_map && level_tic >= 240 && level_tic <= 1800 && level_tic % 300 == 240)
 		t2b_lifts_log();
 	if (!in_map || g_added >= g_auto || level_tic < 300 || level_tic % 60)

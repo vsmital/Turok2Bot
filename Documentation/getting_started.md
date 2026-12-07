@@ -28,4 +28,35 @@ Then `python tools/ghidra.py import` builds the Ghidra project `vendor/<buildid>
 
 ## Build
 
-From M1; not yet written.
+`toolsuild.cmd` builds `build/turok2bot.dll` and `build/turok2bot-launch.exe` (close the game first: it holds the DLL).
+
+## Bots
+
+Start the game with `build/turok2bot-launch.exe`, host a local multiplayer match, and the bots join one per second from about 5 s in. Settings live in `%LOCALAPPDATA%	urok2bot	urok2bot.ini` (`T2B_CONFIG` names another file; `T2B_BOTS` overrides `count`):
+
+```ini
+[bots]
+count=3        ; bots added at each match start
+skill=3        ; level 1-5 for every bot
+skill2=5       ; level for the bot in player slot 2 (slots 1-7)
+
+[skill3]       ; overrides for one level; any key may be left out
+reaction=0.45  ; seconds from first sight to first shot
+aim_error=3    ; degrees of wandering aim offset
+turn=10        ; degrees per tic the view may turn
+fire_cone=9    ; degrees off target still fired at
+fov=220        ; degrees of view in which new enemies are noticed (360: all round)
+lead=1         ; lead moving targets
+strafe=0.7     ; 0-1 strength of side-to-side combat movement
+detours=1      ; turn aside for needed pickups while roaming
+```
+
+| Level | reaction | aim_error | turn | fire_cone | fov | lead | strafe | detours |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 1.00 | 7.0 | 4.5 | 14 | 140 | 0 | 0 | 0 |
+| 2 | 0.70 | 4.5 | 7 | 11 | 180 | 0 | 0.4 | 1 |
+| 3 | 0.45 | 3.0 | 10 | 9 | 220 | 1 | 0.7 | 1 |
+| 4 | 0.25 | 1.7 | 14 | 7 | 300 | 1 | 1 | 1 |
+| 5 | 0.10 | 0.8 | 17 | 6 | 360 | 1 | 1 | 1 |
+
+The file is read when a bot first plays; `bot reload` in the console re-reads it. Our log `%LOCALAPPDATA%	urok2bot	urok2bot.log` shows each bot's resulting values.
