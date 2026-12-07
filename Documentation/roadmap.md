@@ -1,0 +1,35 @@
+# Roadmap
+
+Only the user accepts a milestone. A lot is done when its check has run, not when it compiles.
+
+| Milestone | Scope | State |
+|---|---|---|
+| M0 | Reconnaissance, repository, tools, docs | Done ([report](implementation/reports/m0_recon.md)) |
+| M1 | Loader: launcher, DLL injection, build check, hooks, our log and console command | Next |
+| M2 | One puppet bot: an extra local player driven by synthesized input, no viewport | |
+| M3 | Navigation: routes from the engine's pathfinder, followed by inputs | |
+| M4 | Deathmatch brain: sight, aim, fire, weapon choice, items, respawn | |
+| M5 | Other modes (TDM, Frag Tag, LMS, InstaRok, Raptor-Fest), map rotation, skill levels | |
+| M6 | Hosting with bots in a private online lobby; package and release | |
+
+## M1 loader
+
+| Lot | Scope | Check |
+|---|---|---|
+| L1 | CMake/MSVC project: `turok2bot.dll`, `turok2bot-launch.exe` | Builds |
+| L2 | Launch path that survives the SteamStub (see the [loader contract](contracts/loader_contracts.md) open questions) | DLL loaded, log file written |
+| L3 | Build check by SHA-256 of the image; refuse unknown builds | Wrong hash refuses cleanly |
+| L4 | Inline hook library (MinHook-style, own code or MIT/BSD) on one confirmed function | Hook fires, game unaffected |
+| L5 | Register a `bot` console command through the engine's command table | `bot` prints in the console |
+
+## M2 puppet bot
+
+| Lot | Scope | Check |
+|---|---|---|
+| P1 | Find where local player N's input is gathered each frame | `engine/input.md`, confirmed entries |
+| P2 | `addlocalplayer` from our code in a local game | Second player spawns |
+| P3 | Synthesized input for that player (walk, turn, jump, fire) | Bot walks a circle and fires |
+| P4 | Suppress its viewport and HUD | Host sees one full-screen view |
+| P5 | Bot in a private online lobby: does a remote client see it? | Second machine or account sees it move |
+
+P5 decides the fallback: if extra local players cannot join hosted network games, bots must become fake network clients, a much larger job.
