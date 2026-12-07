@@ -62,6 +62,7 @@
 #define REGION_CLIMB 0x10
 #define REGION_LADDER 0x2000000 /* region-set flag */
 #define MAX_STEP 48.0f /* largest floor rise between route regions a walker takes */
+#define JUMP_STEP 100.0f /* largest rise a jump takes; a full jump lifts a player 104.7 */
 #define RVA_WORLD 0xb145a0u /* kexWorldLocal g_world */
 #define WORLD_FIND_REGION 10 /* vtable slot: region *(world, void *, const float pos[3]) */
 #define RVA_REGIONS 0xb14608u /* region *: base of the region array */
@@ -128,4 +129,12 @@ void t2b_lifts_cmd(void);
 void t2b_lifts_log(void);
 int t2b_nav_last_next(void);
 int t2b_nav_last_blocked(void);
+int t2b_nav_probe(uint8_t *puppet, uint32_t clip);
+int t2b_nav_plan(int from, int to, int *path, int max);
+void t2b_nav_teleporter(int src, int dst);
+int t2b_nav_steep(int idx);
+void t2b_nav_explain(int from);
+int t2b_nav_jump_edge(int ia, int ib, float mid[3]);
+void t2b_nav_centroid(int idx, float c[3]);
+int t2b_nav_puppet_region(uint8_t *puppet);
 void t2b_nav_describe(int idx, char *buf, size_t n);

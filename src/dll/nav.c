@@ -1,5 +1,7 @@
 #include "engine.h"
 #include <malloc.h>
+#include <math.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -172,4 +174,374 @@ void t2b_nav_route_cmd(void)
 		return;
 	}
 	t2b_print("bot route: no spawned bot");
+}
+
+/* T2B_NAV_PROBE=N: one search per tic to each of the N regions nearest the bot by neighbour
+ * steps, logging which ones have a route; shows the edge a route cannot cross. */
+static int g_probe_max = -1, g_probe_n, g_probe_i, g_probe_order[4096];
+
+static void probe_flood(int start)
+{
+	uint8_t *regions = *(uint8_t **)T2B_VA(RVA_REGIONS);
+	int count = *(int *)T2B_VA(RVA_REGION_COUNT), head = 0;
+	static uint8_t seen[65536];
+
+	memset(seen, 0, sizeof seen);
+	g_probe_n = 0;
+	if (start < 0 || start >= count || count > (int)sizeof seen)
+		return;
+	g_probe_order[g_probe_n++] = start;
+	seen[start] = 1;
+	while (head < g_probe_n && g_probe_n < g_probe_max) {
+		uint8_t *r = regions + (size_t)g_probe_order[head++] * REGION_SIZE;
+
+		for (int e = 0; e < 3 && g_probe_n < g_probe_max; e++) {
+			int nb = region_index(*(void **)(r + 0xb8 + 8 * e));
+
+			if (nb >= 0 && nb < count && !seen[nb]) {
+				seen[nb] = 1;
+				g_probe_order[g_probe_n++] = nb;
+			}
+		}
+	}
+}
+
+int t2b_nav_probe(uint8_t *puppet, uint32_t clip)
+{
+	uint8_t *regions = *(uint8_t **)T2B_VA(RVA_REGIONS), *r, *wc = *(uint8_t **)(puppet + 0x188);
+	char v[16], desc[256];
+	float c[3], out[3];
+	int from, to, ok, nb[3];
+
+	if (g_probe_max < 0) {
+		g_probe_max = GetEnvironmentVariableA("T2B_NAV_PROBE", v, sizeof v) ? atoi(v) : 0;
+		if (g_probe_max > 4096)
+			g_probe_max = 4096;
+		g_probe_i = -1;
+	}
+	if (!g_probe_max || !regions || !wc)
+		return 0;
+	if (g_probe_i < 0) {
+		probe_flood(region_index(*(void **)(wc + 0x68)));
+		t2b_log("probe: %d regions from region %d, clip %08x", g_probe_n, g_probe_n ? g_probe_order[0] : -1, clip);
+		g_probe_i = 0;
+	}
+	if (g_probe_i >= g_probe_n)
+		return 0;
+	r = regions + (size_t)g_probe_order[g_probe_i] * REGION_SIZE;
+	for (int k = 0; k < 3; k++)
+		c[k] = ((*(float **)(r + 0x28))[k] + (*(float **)(r + 0x30))[k] + (*(float **)(r + 0x38))[k]) / 3.0f;
+	for (int e = 0; e < 3; e++)
+		nb[e] = region_index(*(void **)(r + 0xb8 + 8 * e));
+	ok = t2b_nav_find(puppet, c, clip, out, &from, &to);
+	t2b_nav_describe(g_probe_order[g_probe_i], desc, sizeof desc);
+	t2b_log("probe %d: %s nbrs %d %d %d -> %s", g_probe_i, desc, nb[0], nb[1], nb[2],
+	        ok > 0 ? (g_blocked ? "route, climbs a wall" : "route") : ok < 0 ? "FAULT" : "no route");
+	g_probe_i++;
+	return 1;
+}
+
+/* Our own route search over the region graph. FindPath gives up after 200 regions
+ * (PATH_FIND_MAX_LINKS), short of most goals on finely meshed maps (ai.md, Runs, Harbor-9). */
+#define PLAN_MAX 65536
+
+static uint8_t *region_at(int i)
+{
+	return *(uint8_t **)T2B_VA(RVA_REGIONS) + (size_t)i * REGION_SIZE;
+}
+
+static const float *vert(const uint8_t *r, int k)
+{
+	return *(const float *const *)(r + 0x28 + 8 * k);
+}
+
+static void centroid(const uint8_t *r, float c[3])
+{
+	for (int k = 0; k < 3; k++)
+		c[k] = (vert(r, 0)[k] + vert(r, 1)[k] + vert(r, 2)[k]) / 3.0f;
+}
+
+static float min_z(const uint8_t *r)
+{
+	return fminf(vert(r, 0)[2], fminf(vert(r, 1)[2], vert(r, 2)[2]));
+}
+
+static float max_z(const uint8_t *r)
+{
+	return fmaxf(vert(r, 0)[2], fmaxf(vert(r, 1)[2], vert(r, 2)[2]));
+}
+
+/* Wall flag, or a floor steeper than the engine's slope limit (normal z <= 0.5). */
+static int steep(const uint8_t *r)
+{
+	const float *a = vert(r, 0), *b = vert(r, 1), *c = vert(r, 2);
+	float ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+	float vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+	float nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+	float len = sqrtf(nx * nx + ny * ny + nz * nz);
+
+	return (*(const uint16_t *)(r + 0x20) & REGION_WALL) || len <= 0.0f || fabsf(nz) / len <= 0.5f;
+}
+
+/* Floor height of r's plane at (x, y). */
+static float floor_at(const uint8_t *r, float x, float y)
+{
+	const float *a = vert(r, 0), *b = vert(r, 1), *c = vert(r, 2);
+	float ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+	float vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+	float nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+
+	return a[2] - (nx * (x - a[0]) + ny * (y - a[1])) / nz;
+}
+
+static int climbable(const uint8_t *r)
+{
+	return (region_flags(r) & (REGION_CLIMB | REGION_LADDER)) != 0;
+}
+
+static const char *g_why; /* why can_step last refused */
+
+/* Can a walker go from a into its neighbour b across a's edge e? 0 no, 1 walking, 2 with a jump. */
+static int can_step(const uint8_t *a, int e, const uint8_t *b)
+{
+	uint32_t fb = region_flags(b);
+	const uint8_t *set = *(uint8_t *const *)(b + 0x18);
+	float ca[3], cb[3], mx, my, rise;
+	int back = 0;
+
+	for (int i = 0; i < 3; i++)
+		back |= *(const uint8_t *const *)(b + 0xb8 + 8 * i) == a;
+	g_why = !back ? "one-way" : "flags";
+	if (!back || (fb & 6) == 2 || (fb & (0x80 | 0x100 | 0x4000 | 0x400000)) || (set && (*(const uint16_t *)(set + 6) & 2)))
+		return 0;
+	if (climbable(a) || climbable(b))
+		return 1;
+	centroid(a, ca);
+	centroid(b, cb);
+	if (steep(b)) {
+		if (cb[2] <= ca[2])
+			return 1;
+		rise = max_z(b) - (steep(a) ? min_z(a) : ca[2]);
+	} else {
+		mx = (vert(a, e)[0] + vert(a, (e + 1) % 3)[0]) / 2.0f;
+		my = (vert(a, e)[1] + vert(a, (e + 1) % 3)[1]) / 2.0f;
+		rise = floor_at(b, mx, my) - (steep(a) ? max_z(a) : floor_at(a, mx, my));
+	}
+	g_why = "too high";
+	return rise <= MAX_STEP ? 1 : rise <= JUMP_STEP ? 2 : 0;
+}
+
+/* Fills the midpoint of the edge from region ia into ib and returns 1 when that step is a jump. */
+int t2b_nav_jump_edge(int ia, int ib, float mid[3])
+{
+	uint8_t *a = region_at(ia), *b = region_at(ib);
+
+	for (int e = 0; e < 3; e++)
+		if (*(uint8_t **)(a + 0xb8 + 8 * e) == b) {
+			for (int k = 0; k < 3; k++)
+				mid[k] = (vert(a, e)[k] + vert(a, (e + 1) % 3)[k]) / 2.0f;
+			return can_step(a, e, b) == 2;
+		}
+	return 0;
+}
+
+/* Teleporters, learned by the bots: nothing in the region data marks them. */
+#define TELE_MAX 64
+static int g_tele_src[TELE_MAX], g_tele_dst[TELE_MAX], g_teles;
+static uint8_t g_is_tele[PLAN_MAX];
+static void *g_tele_level; /* region array they belong to */
+
+static float g_cost[PLAN_MAX], g_key[3 * PLAN_MAX];
+static int g_prev[PLAN_MAX], g_heap[3 * PLAN_MAX];
+static unsigned g_seen[PLAN_MAX], g_closed[PLAN_MAX], g_gen;
+
+static void heap_push(int *n, int r, float key)
+{
+	int i = (*n)++;
+
+	while (i > 0 && g_key[(i - 1) / 2] > key) {
+		g_heap[i] = g_heap[(i - 1) / 2];
+		g_key[i] = g_key[(i - 1) / 2];
+		i = (i - 1) / 2;
+	}
+	g_heap[i] = r;
+	g_key[i] = key;
+}
+
+static int heap_pop(int *n)
+{
+	int top = g_heap[0], i = 0, last = --(*n);
+	float key = g_key[last];
+
+	for (;;) {
+		int c = 2 * i + 1;
+
+		if (c >= last)
+			break;
+		if (c + 1 < last && g_key[c + 1] < g_key[c])
+			c++;
+		if (g_key[c] >= key)
+			break;
+		g_heap[i] = g_heap[c];
+		g_key[i] = g_key[c];
+		i = c;
+	}
+	g_heap[i] = g_heap[last];
+	g_key[i] = key;
+	return top;
+}
+
+static void tele_check_level(void)
+{
+	if (g_tele_level != *(void **)T2B_VA(RVA_REGIONS)) {
+		memset(g_is_tele, 0, sizeof g_is_tele);
+		g_teles = 0;
+		g_tele_level = *(void **)T2B_VA(RVA_REGIONS);
+	}
+}
+
+/* Entering region src sends a player to region dst. */
+void t2b_nav_teleporter(int src, int dst)
+{
+	tele_check_level();
+	if (src < 0 || src >= PLAN_MAX || dst < 0 || g_teles >= TELE_MAX)
+		return;
+	for (int i = 0; i < g_teles; i++)
+		if (g_tele_src[i] == src)
+			return;
+	g_tele_src[g_teles] = src;
+	g_tele_dst[g_teles++] = dst;
+	g_is_tele[src] = 1;
+}
+
+int t2b_nav_steep(int idx)
+{
+	return steep(region_at(idx));
+}
+
+/* A* from region `from` to region `to`; fills path (from .. to) and returns its length, 0 if none.
+ * With `to` < 0 it floods instead and returns how many regions are reachable. */
+int t2b_nav_plan(int from, int to, int *path, int max)
+{
+	int count = *(int *)T2B_VA(RVA_REGION_COUNT), n = 0, len = 0, reached = 0;
+	float goal[3] = {0};
+
+	if (!*(uint8_t **)T2B_VA(RVA_REGIONS) || count > PLAN_MAX || from < 0 || from >= count || to >= count)
+		return 0;
+	tele_check_level();
+	if (++g_gen == 0) {
+		memset(g_seen, 0, sizeof g_seen);
+		memset(g_closed, 0, sizeof g_closed);
+		g_gen = 1;
+	}
+	if (to >= 0)
+		centroid(region_at(to), goal);
+	g_seen[from] = g_gen;
+	g_cost[from] = 0.0f;
+	g_prev[from] = -1;
+	heap_push(&n, from, 0.0f);
+	__try {
+		while (n > 0) {
+			int r = heap_pop(&n);
+			uint8_t *a = region_at(r);
+			float ca[3];
+
+			if (g_closed[r] == g_gen)
+				continue;
+			g_closed[r] = g_gen;
+			reached++;
+			if (r == to)
+				break;
+			centroid(a, ca);
+			for (int e = 0; e < (g_is_tele[r] ? g_teles : 3); e++) {
+				uint8_t *b;
+				int nb, kind = 1;
+				float cb[3], dx, dy, dz, cost;
+
+				if (g_is_tele[r]) {
+					/* A teleporter's only way on is where it sends you. */
+					if (g_tele_src[e] != r)
+						continue;
+					nb = g_tele_dst[e];
+					b = region_at(nb);
+				} else {
+					b = *(uint8_t **)(a + 0xb8 + 8 * e);
+					nb = region_index(b);
+					if (!b || nb < 0 || nb >= count || !(kind = can_step(a, e, b)))
+						continue;
+				}
+				if (g_closed[nb] == g_gen)
+					continue;
+				centroid(b, cb);
+				dx = cb[0] - ca[0], dy = cb[1] - ca[1], dz = cb[2] - ca[2];
+				cost = g_cost[r] + (g_is_tele[r] ? 64.0f : sqrtf(dx * dx + dy * dy + dz * dz)) + (kind == 2 ? 256.0f : 0.0f);
+				if (g_seen[nb] == g_gen && g_cost[nb] <= cost)
+					continue;
+				if (n >= 3 * PLAN_MAX)
+					return 0;
+				g_seen[nb] = g_gen;
+				g_cost[nb] = cost;
+				g_prev[nb] = r;
+				dx = goal[0] - cb[0], dy = goal[1] - cb[1], dz = goal[2] - cb[2];
+				heap_push(&n, nb, cost + (to >= 0 ? sqrtf(dx * dx + dy * dy + dz * dz) : 0.0f));
+			}
+		}
+	} __except (EXCEPTION_EXECUTE_HANDLER) {
+		t2b_log("nav: fault %08lx in a plan", GetExceptionCode());
+		return 0;
+	}
+	if (to < 0)
+		return reached;
+	if (g_closed[to] != g_gen)
+		return 0;
+	for (int r = to; r >= 0; r = g_prev[r])
+		len++;
+	if (len > max)
+		return 0;
+	for (int r = to, i = len - 1; r >= 0; r = g_prev[r], i--)
+		path[i] = r;
+	return len;
+}
+
+void t2b_nav_centroid(int idx, float c[3])
+{
+	centroid(region_at(idx), c);
+}
+
+int t2b_nav_puppet_region(uint8_t *puppet)
+{
+	uint8_t *wc = *(uint8_t **)(puppet + 0x188);
+
+	return wc ? region_index(*(void **)(wc + 0x68)) : -1;
+}
+
+/* Logs every edge out of the area reachable from `from` and why the planner refuses it. */
+void t2b_nav_explain(int from)
+{
+	int count = *(int *)T2B_VA(RVA_REGION_COUNT), logged = 0;
+	char a[256], b[256];
+
+	if (t2b_nav_plan(from, -1, NULL, 0) <= 0)
+		return;
+	for (int r = 0; r < count && logged < 40; r++) {
+		uint8_t *ra = region_at(r);
+
+		if (g_closed[r] != g_gen)
+			continue;
+		for (int e = 0; e < 3; e++) {
+			uint8_t *rb = *(uint8_t **)(ra + 0xb8 + 8 * e);
+			int nb = region_index(rb);
+
+			if (!rb || g_closed[nb] == g_gen)
+				continue;
+			if (g_is_tele[r])
+				g_why = "teleporter";
+			else if (can_step(ra, e, rb))
+				g_why = "?";
+			t2b_nav_describe(r, a, sizeof a);
+			t2b_nav_describe(nb, b, sizeof b);
+			t2b_log("explain: %s -> %s: %s", a, b, g_why);
+			logged++;
+		}
+	}
 }

@@ -28,17 +28,22 @@ static void *game_mode(void)
 	return *(void **)(game() + GAME_MODE);
 }
 
+#define PATH_MAX 2048
+
 typedef struct {
 	float goal[3]; /* roam goal: a region centroid */
 	int have_goal;
 	unsigned goal_tic; /* tic the goal was picked */
-	float target[3]; /* next route point */
-	int have_target;
 	float last_pos[3]; /* for the stuck check */
 	unsigned stuck; /* seconds without progress */
-	unsigned no_route; /* searches in a row that found none */
-	unsigned reached, dropped, stuck_secs, refused; /* stats; refused: goals whose route climbs a wall */
+	unsigned reached, dropped, stuck_secs, refused; /* stats; refused: goals with no route */
 	float travelled;
+	int path[PATH_MAX]; /* regions from where the route was planned to the goal */
+	int path_len, path_pos;
+	unsigned off_path; /* tics outside the next few path regions */
+	unsigned jump_tics; /* tics left to hold jump */
+	float prev_pos[3]; /* last tic's origin and region, to spot teleports */
+	int prev_region;
 } bot_nav_t;
 
 static bot_nav_t g_nav[MAX_PLAYERS];
@@ -81,7 +86,7 @@ static int random_goal(float out[3])
 		return 0;
 	r = regions + (size_t)(((unsigned)rand() << 15 | (unsigned)rand()) % (unsigned)count) * REGION_SIZE;
 	if (*(uint16_t *)(r + 0x20) & REGION_WALL)
-		return 0; /* the route check compares floors only */
+		return 0; /* nobody stands on a wall */
 	for (int k = 0; k < 3; k++) {
 		float *v0 = *(float **)(r + 0x28), *v1 = *(float **)(r + 0x30), *v2 = *(float **)(r + 0x38);
 
@@ -109,44 +114,62 @@ static void drop_goal(int id, bot_nav_t *nv, const char *why)
 	t2b_log("bot %d: goal (%.0f %.0f %.0f) dropped: %s", id, nv->goal[0], nv->goal[1], nv->goal[2], why);
 }
 
-/* Roam region centroids (or chase the host): re-route every 15 tics, turn toward the next
- * point, walk through it; when stuck jump, then strafe, then give the goal up. */
+static int replan(bot_nav_t *nv, int cur)
+{
+	nv->path_len = t2b_nav_plan(cur, t2b_nav_region(nv->goal), nv->path, PATH_MAX);
+	nv->path_pos = 0;
+	nv->off_path = 0;
+	return nv->path_len;
+}
+
+/* Roam region centroids (or chase the host) along a planned region path: turn toward the next
+ * region's centroid, walk through it; when stuck jump, then strafe, then give the goal up. */
 static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 {
 	bot_nav_t *nv = &g_nav[id];
 	uint8_t *host = *(uint8_t **)(t2b_player(0) + PL_PUPPET);
-	float *pos = (float *)(pup + ACT_ORIGIN), dist, turn;
+	float *pos = (float *)(pup + ACT_ORIGIN), target[3], dist, turn;
 	uint8_t *mc = *(uint8_t **)(pup + ACT_MOVEMENT);
 	uint32_t clip = mc ? *(uint32_t *)(mc + MOVE_CLIP) : CF_CHARACTER;
+	int cur = t2b_nav_puppet_region(pup);
 	char v[8];
 
 	if (g_follow < 0)
 		g_follow = GetEnvironmentVariableA("T2B_FOLLOW", v, sizeof v) && v[0] == '1';
+	if (cur < 0)
+		return;
+	if (nv->prev_region >= 0 && dist2d(pos, nv->prev_pos) > 400.0f) {
+		t2b_nav_teleporter(nv->prev_region, cur);
+		t2b_log("bot %d: teleported from region %d (%.0f %.0f %.0f) to (%.0f %.0f %.0f)", id, nv->prev_region,
+		        nv->prev_pos[0], nv->prev_pos[1], nv->prev_pos[2], pos[0], pos[1], pos[2]);
+		if (nv->have_goal && !replan(nv, cur))
+			drop_goal(id, nv, "no route");
+	}
+	memcpy(nv->prev_pos, pos, sizeof nv->prev_pos);
+	nv->prev_region = cur;
 	if (g_follow) {
 		if (!host)
 			return;
 		memcpy(nv->goal, host + ACT_ORIGIN, sizeof nv->goal);
-		nv->have_goal = 1;
+		if (!nv->have_goal || n % 30 == 0)
+			nv->have_goal = replan(nv, cur) > 0;
+		if (!nv->have_goal)
+			return;
+	} else if (t2b_nav_probe(pup, clip)) {
+		return;
 	} else if (!nv->have_goal) {
-		float next[3];
-		int from, to;
-
-		if (!(fixed_goal(nv->goal) || random_goal(nv->goal)) ||
-		    t2b_nav_find(pup, nv->goal, clip, next, &from, &to) <= 0)
+		if (!(fixed_goal(nv->goal) || random_goal(nv->goal)))
 			return; /* try another next tic */
-		if (t2b_nav_last_blocked()) {
+		if (!replan(nv, cur)) {
 			nv->refused++;
 			return;
 		}
 		nv->have_goal = 1;
 		nv->goal_tic = n;
 		nv->stuck = 0;
-		nv->have_target = 1; /* a second search in the same tic finds no route */
-		nv->no_route = 0;
-		memcpy(nv->target, next, sizeof next);
-		t2b_log("bot %d: tic %u at (%.0f %.0f %.0f) region %d: goal (%.0f %.0f %.0f) region %d, %.0f away",
-		        id, n, pos[0], pos[1], pos[2], from, nv->goal[0], nv->goal[1], nv->goal[2], to,
-		        dist2d(pos, nv->goal));
+		t2b_log("bot %d: tic %u at (%.0f %.0f %.0f) region %d: goal (%.0f %.0f %.0f) region %d, %.0f away, %d regions",
+		        id, n, pos[0], pos[1], pos[2], cur, nv->goal[0], nv->goal[1], nv->goal[2],
+		        nv->path[nv->path_len - 1], dist2d(pos, nv->goal), nv->path_len);
 	}
 	if (dist2d(pos, nv->goal) < (g_follow ? 128.0f : 64.0f) && fabsf(pos[2] - nv->goal[2]) < 96.0f) {
 		if (!g_follow) {
@@ -160,37 +183,46 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 		drop_goal(id, nv, "30 s");
 		return;
 	}
-	if (n % 15 == 0 && n != nv->goal_tic) {
-		int from, to;
-		float next[3];
-
-		nv->have_target = t2b_nav_find(pup, nv->goal, clip, next, &from, &to) > 0;
-		if (nv->have_target)
-			memcpy(nv->target, next, sizeof next);
-		if (nv->stuck >= 2 && n % 60 == 0) {
-			char a[160], b[160];
-
-			t2b_nav_describe(from, a, sizeof a);
-			t2b_nav_describe(nv->have_target ? t2b_nav_last_next() : -1, b, sizeof b);
-			t2b_log("bot %d: stuck in %s; next (%.0f %.0f %.0f) in %s", id, a, next[0], next[1], next[2], b);
+	for (int k = nv->path_pos; k < nv->path_len && k < nv->path_pos + 32; k++)
+		if (nv->path[k] == cur) {
+			nv->path_pos = k;
+			nv->off_path = 0;
+			break;
 		}
-		if (nv->have_target && !g_follow && t2b_nav_last_blocked()) {
-			drop_goal(id, nv, "route climbs a wall");
-			return;
-		}
-		if (!nv->have_target && !g_follow && ++nv->no_route >= 2) {
-			drop_goal(id, nv, "no route");
-			return;
-		}
-		if (nv->have_target)
-			nv->no_route = 0;
-	}
-	if (!nv->have_target)
+	if (nv->path[nv->path_pos] != cur && ++nv->off_path > 30 && !replan(nv, cur)) {
+		drop_goal(id, nv, "no route");
 		return;
-	dist = dist2d(pos, nv->target);
-	/* The search moves on only once we are in the next region: walk through the point. */
-	turn = dist < 48.0f ? 0.0f : wrap_pi(atan2f(nv->target[0] - pos[0], nv->target[1] - pos[1]) -
-	                                     *(float *)(pup + ACT_YAW));
+	}
+	if (nv->path_pos + 1 < nv->path_len) {
+		/* Aim past wall regions at the next one a player stands on. */
+		int k = nv->path_pos + 1;
+
+		while (k + 1 < nv->path_len && k < nv->path_pos + 6 && t2b_nav_steep(nv->path[k]))
+			k++;
+		t2b_nav_centroid(nv->path[k], target);
+	} else {
+		memcpy(target, nv->goal, sizeof target);
+	}
+	if (nv->path_pos + 1 < nv->path_len) {
+		float edge[3];
+
+		/* A full jump needs the button held about 15 tics; a tap barely leaves the floor. */
+		if (!nv->jump_tics && t2b_nav_jump_edge(nv->path[nv->path_pos], nv->path[nv->path_pos + 1], edge) &&
+		    dist2d(pos, edge) < 48.0f)
+			nv->jump_tics = 16;
+	}
+	if (nv->jump_tics && --nv->jump_tics)
+		*(uint16_t *)(p + CMD_BUTTONS) |= BTN_JUMP;
+	if (nv->stuck >= 2 && n % 60 == 0) {
+		char a[160], b[160];
+
+		t2b_nav_describe(cur, a, sizeof a);
+		t2b_nav_describe(nv->path_pos + 1 < nv->path_len ? nv->path[nv->path_pos + 1] : -1, b, sizeof b);
+		t2b_log("bot %d: stuck in %s; next (%.0f %.0f %.0f) in %s", id, a, target[0], target[1], target[2], b);
+	}
+	dist = dist2d(pos, target);
+	/* Region changes only once we are inside the next region: walk through the point. */
+	turn = dist < 48.0f ? 0.0f : wrap_pi(atan2f(target[0] - pos[0], target[1] - pos[1]) - *(float *)(pup + ACT_YAW));
 	*(float *)(p + CMD_YAW) = clampf(turn, 0.15f);
 	*(float *)(p + CMD_FORWARD) = fabsf(turn) < 0.8f ? 1.0f : 0.2f;
 	if (n % 60 == 0) {
@@ -202,8 +234,7 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 			uint8_t *wc = *(uint8_t **)(pup + 0x188);
 			char a[200];
 
-			t2b_nav_describe(wc ? (int)((*(uintptr_t *)(wc + 0x68) - *(uintptr_t *)T2B_VA(RVA_REGIONS)) / REGION_SIZE) : -1,
-			                 a, sizeof a);
+			t2b_nav_describe(cur, a, sizeof a);
 			t2b_log("bot %d: rose %.0f to (%.0f %.0f %.0f), wc flags %08x, in %s", id, dz, pos[0], pos[1], pos[2],
 			        wc ? *(uint32_t *)(wc + 0xd0) : 0, a);
 		}
@@ -213,7 +244,7 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 		if (nv->stuck)
 			t2b_log("bot %d: stuck at (%.0f %.0f %.0f) for %u s", id, pos[0], pos[1], pos[2], nv->stuck);
 		if (!g_follow && nv->stuck >= 6) {
-				drop_goal(id, nv, "stuck");
+			drop_goal(id, nv, "stuck");
 			return;
 		}
 	}
@@ -227,8 +258,18 @@ static void log_stats(int id, unsigned n)
 {
 	bot_nav_t *nv = &g_nav[id];
 
-	t2b_log("bot %d: %u s: goals reached %u dropped %u refused %u, stuck %u s, travelled %.0f", id,
-	        n / 60, nv->reached, nv->dropped, nv->refused, nv->stuck_secs, nv->travelled);
+	uint8_t *pup = *(uint8_t **)(t2b_player(id) + PL_PUPPET);
+	int cur = pup ? t2b_nav_puppet_region(pup) : -1, reach = cur >= 0 ? t2b_nav_plan(cur, -1, NULL, 0) : 0;
+
+	t2b_log("bot %d: %u s: goals reached %u dropped %u refused %u, stuck %u s, travelled %.0f; "
+	        "region %d reaches %d of %d", id, n / 60, nv->reached, nv->dropped, nv->refused, nv->stuck_secs,
+	        nv->travelled, cur, reach, *(int *)T2B_VA(RVA_REGION_COUNT));
+	char v[16];
+
+	if (cur >= 0 && reach < 200)
+		t2b_nav_explain(cur);
+	if (n == 0 && GetEnvironmentVariableA("T2B_EXPLAIN", v, sizeof v))
+		t2b_nav_explain(atoi(v));
 }
 
 /* The world tic reads each player's command from its first 0x88 bytes. */
@@ -245,7 +286,8 @@ static void write_cmd(int id)
 	if (*(float *)(pup + ACT_HEALTH) <= 0.0f) {
 		/* Respawn takes a fresh press. */
 		*(uint16_t *)(p + CMD_BUTTONS) = (n % 20) < 5 ? BTN_ATTACK : 0;
-		g_nav[id].have_goal = g_nav[id].have_target = 0;
+		g_nav[id].have_goal = 0;
+		g_nav[id].prev_region = -1;
 		return;
 	}
 	steer(id, p, pup, n);
@@ -301,6 +343,7 @@ int t2b_bot_add(void)
 	if (!*(uint8_t *)(p + PL_PRESENT))
 		return g_added;
 	g_is_bot[slot] = 1;
+	g_nav[slot].prev_region = -1;
 	/* Level start gives every id a puppet; only the game mode's join spawns it (state 3). */
 	if (*(int *)(p + PL_STATE) != 3) {
 		((void (*)(void *, int))VSLOT(gm, GM_PLAYER_JOINED * 8))(gm, slot);
