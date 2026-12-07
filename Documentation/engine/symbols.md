@@ -91,6 +91,14 @@ Build 22373491 ([binary.md](binary.md)). RVAs; add the module base at run time. 
 | Pickup tick (vtable slot 6) | `0x278e60` | Sets `wc+0xd4` = 81.92 if 0, `wc+0xdc` = `wc+0xd4`; spins yaw | candidate |
 | `Clip_ActorBoxes` touch call | `0x216aed` | `call [rax+0x80]` on an overlapping actor with the mover (`state+0xa8`) as argument | candidate |
 | `kexGeneratorComponent` tick / spawn / modes | `0x3020f0` / `0x302c40` / `0x302ff0`, `0x3030b0`, `0x303370` | Prunes removed objects; spawns `singleObjectType` at the owner origin; `MODE_Setup`, `MODE_WaitTick`, `MODE_Produce` registered in `0x3026d0` ([items.md](items.md#respawning)) | candidate |
+| Particle def parser | `0x2033f0` | Key strings `gravity` (def `+0x15c`), `velocity` (`+0x164`), `bRetainVelocity` (`+4`), `minmaxVelocity`; [projectiles.md](projectiles.md#units) | candidate |
+| `kexParticle` spawn init | `0x200c00` | Speed = def `+0x164` + rand * `+0x168`, velocity `+0x1b0` = speed * dir `+0xb8`; gravity `+0x1f0` | candidate |
+| `kexParticle` move | `0x20ee10` | `pos += vel * ts * 0.25 / 15` per tic; gravity, acceleration, friction | candidate |
+| `kexParticle::Tick` (vtable slot 6) | `0x213170` | Calls the move `0x20ee10` | candidate |
+| `kexParticleManager` spawn | `0x209f20` | String `kexParticleManager::SpawnNetParticle`; sets particle `+0xa0` def, `+0xfc` source velocity | candidate |
+| `kexMovementComponent::Tick` (vtable `0x8a92c8` slot 6) | `0x30b8b0` | Assert in `movementComponent.cpp`; `vel.z -= +0x6c`, passes `+0x84` to `0x32a7b0` | candidate |
+| `WorldComponent_Move(wc, trace, const kVec3 *delta, uint clip)` | `0x32a7b0` | Calls `0x219a40`, target = origin + delta (no time scaling) | candidate |
+| `kexTurokGame` time scale getter (vtable `+0x230`) | `0x240d20` | Returns `game+0x1fe4c` (1.0 normally) | candidate |
 
 Names in this table are ours unless a string in the binary gives them.
 

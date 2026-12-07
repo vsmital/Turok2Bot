@@ -13,6 +13,9 @@ typedef struct {
 	int logged;
 	int lost; /* enemy just went out of sight: chase where it was */
 	float range; /* distance to the enemy, 0 when none */
+	unsigned shots, last_shot; /* bursts fired, tic of the last */
+	float damage, enemy_health; /* health the enemy lost within 1 s of a burst */
+	float vel[2]; /* enemy's smoothed horizontal velocity, units/s */
 } fight_t;
 
 static fight_t g_fight[MAX_PLAYERS];
@@ -117,6 +120,64 @@ static float clampf(float v, float lim)
 	return v > lim ? lim : v < -lim ? -lim : v;
 }
 
+/* Primary-fire projectile speed (units/s) and gravity (units/s^2, down) per weapon index
+ * (Documentation/engine/projectiles.md); accelerating ones at a mean speed, 0 = do not lead (homing). */
+static void projectile(int weapon, float *speed, float *gravity)
+{
+	*gravity = 0.0f;
+	switch (weapon) {
+	case 24: *speed = 12288.0f; break;
+	case 25: *speed = 4096.0f; break;
+	case 10: *speed = 25600.0f; break;
+	case 11: *speed = 15000.0f; break;
+	case 31: *speed = 13000.0f; break;
+	case 4: case 5: case 28: *speed = 30720.0f; break;
+	case 8: *speed = 40960.0f; break;
+	case 9: *speed = 20480.0f; break;
+	case 15: case 29: *speed = 2240.0f; *gravity = 1840.0f; break;
+	case 26: *speed = 5000.0f; break;
+	case 16: *speed = 4500.0f; break;
+	case 2: case 3: *speed = 3072.0f; *gravity = 1632.0f; break;
+	default: *speed = 0.0f;
+	}
+}
+
+static int no_lead(void)
+{
+	static int v = -1;
+	char b[4];
+
+	if (v < 0)
+		v = GetEnvironmentVariableA("T2B_NOLEAD", b, sizeof b) && b[0] == '1';
+	return v;
+}
+
+/* Where to aim so the shot meets a target moving at its (smoothed) velocity. */
+static void lead(fight_t *f, uint8_t *p, const float eye_pos[3], uint8_t *target, float aim[3])
+{
+	uint8_t *mc = *(uint8_t **)(target + ACT_MOVEMENT);
+	float speed, gravity, t = 0.0f;
+
+	if (!mc)
+		return;
+	/* Per-tic velocity jitters; ~10 tics of smoothing keeps the aim point steady. */
+	for (int k = 0; k < 2; k++)
+		f->vel[k] += (*(float *)(mc + MOVE_VELOCITY + 4 * k) * 60.0f - f->vel[k]) * 0.1f;
+	projectile(*(int *)(p + PL_WEAPON), &speed, &gravity);
+	if (speed <= 0.0f)
+		return;
+	for (int it = 0; it < 2; it++) {
+		float dx = aim[0] + f->vel[0] * t - eye_pos[0], dy = aim[1] + f->vel[1] * t - eye_pos[1], dz = aim[2] - eye_pos[2];
+
+		t = sqrtf(dx * dx + dy * dy + dz * dz) / speed;
+	}
+	if (t > 1.5f)
+		t = 1.5f;
+	aim[0] += f->vel[0] * t;
+	aim[1] += f->vel[1] * t;
+	aim[2] += 0.5f * gravity * t * t;
+}
+
 /* Out of sight: chase it unless it died. */
 static void enemy_gone(int id, fight_t *f, int enemy)
 {
@@ -141,6 +202,8 @@ int t2b_fight(int id, uint8_t *p, uint8_t *pup, unsigned n)
 		int prev = f->enemy;
 
 		f->enemy = pick_enemy(id, pup);
+		if (f->enemy != prev)
+			f->vel[0] = f->vel[1] = 0.0f;
 		if (f->enemy < 0 && prev >= 0)
 			enemy_gone(id, f, prev);
 	}
@@ -151,11 +214,21 @@ int t2b_fight(int id, uint8_t *p, uint8_t *pup, unsigned n)
 		f->enemy = -1;
 		f->fire_tics = 0;
 		f->range = 0.0f;
+		f->enemy_health = 0.0f;
 		return 0;
 	}
 	eye(pup, a);
 	chest(e, b);
 	f->range = dist3(a, b);
+	if (!no_lead())
+		lead(f, p, a, e, b);
+	{
+		float hp = *(float *)(e + ACT_HEALTH);
+
+		if (f->last_shot && n - f->last_shot < 60 && hp < f->enemy_health)
+			f->damage += f->enemy_health - hp;
+		f->enemy_health = hp;
+	}
 	f->seen_tic = n;
 	memcpy(f->seen_at, e + ACT_ORIGIN, 12);
 	h = sqrtf((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1]));
@@ -185,8 +258,13 @@ int t2b_fight(int id, uint8_t *p, uint8_t *pup, unsigned n)
 		f->fire_tics++;
 	else
 		f->fire_tics = 0;
-	if (f->fire_tics && f->fire_tics % 20 < 10)
+	if (f->fire_tics && f->fire_tics % 20 < 10) {
 		*(uint16_t *)(p + CMD_BUTTONS) |= BTN_ATTACK;
+		if (f->fire_tics % 20 == 1) {
+			f->shots++;
+			f->last_shot = n;
+		}
+	}
 	return 1;
 }
 
@@ -200,6 +278,12 @@ int t2b_fight_lost(int id, float out[3])
 	f->lost = 0;
 	memcpy(out, f->seen_at, 12);
 	return f->seen_tic != 0;
+}
+
+void t2b_fight_stats(int id, unsigned *shots, float *damage)
+{
+	*shots = g_fight[id].shots;
+	*damage = g_fight[id].damage;
 }
 
 /* Saw an enemy within the last 3 s. */

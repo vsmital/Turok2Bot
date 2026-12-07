@@ -36,7 +36,7 @@ typedef struct {
 	unsigned goal_tic; /* tic the goal was picked */
 	float last_pos[3]; /* for the stuck check */
 	unsigned stuck; /* seconds without progress */
-	unsigned reached, dropped, stuck_secs, refused, deaths, chases, items; /* stats; refused: goals with no route */
+	unsigned reached, dropped, stuck_secs, refused, deaths, chases, items, detours; /* stats; refused: goals with no route */
 	int item_goal; /* the goal is a pickup */
 	float skip[3]; /* a pickup with no route, avoided for 10 s */
 	unsigned skip_tic;
@@ -203,6 +203,28 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 		        id, n, pos[0], pos[1], pos[2], cur, nv->goal[0], nv->goal[1], nv->goal[2],
 		        nv->path[nv->path_len - 1], dist2d(pos, nv->goal), nv->path_len);
 	}
+	/* A roaming bot turns aside for a pickup it now needs badly (hurt: health). */
+	if (!g_follow && nv->have_goal && !nv->item_goal && n % 120 == 60) {
+		float item[3], old[3], worth = 0.0f;
+
+		if (t2b_item_goal(id, nv->skip_tic && n - nv->skip_tic < 600 ? nv->skip : NULL, item, &worth) &&
+		    worth >= 100.0f) {
+			memcpy(old, nv->goal, sizeof old);
+			memcpy(nv->goal, item, sizeof item);
+			if (replan(nv, cur)) {
+				nv->item_goal = 1;
+				nv->goal_tic = n;
+				nv->detours++;
+				t2b_log("bot %d: detour to item worth %.0f at (%.0f %.0f %.0f), health %.0f", id, worth, item[0],
+				        item[1], item[2], *(float *)(pup + ACT_HEALTH));
+			} else {
+				memcpy(nv->skip, item, sizeof nv->skip);
+				nv->skip_tic = n;
+				memcpy(nv->goal, old, sizeof old);
+				replan(nv, cur);
+			}
+		}
+	}
 	if (dist2d(pos, nv->goal) < (g_follow ? 128.0f : 64.0f) && fabsf(pos[2] - nv->goal[2]) < 96.0f) {
 		if (!g_follow) {
 			nv->reached++;
@@ -308,11 +330,15 @@ static void log_stats(int id, unsigned n)
 	uint8_t *pup = *(uint8_t **)(t2b_player(id) + PL_PUPPET);
 	int cur = pup ? t2b_nav_puppet_region(pup) : -1, reach = cur >= 0 ? t2b_nav_plan(cur, -1, NULL, 0) : 0;
 
-	t2b_log("bot %d: %u s: goals reached %u (items %u of %d) dropped %u refused %u, chases %u, stuck %u s, died %u, travelled %.0f; "
-	        "region %d reaches %d of %d", id, n / 60, nv->reached, nv->items, t2b_item_count(), nv->dropped, nv->refused, nv->chases, nv->stuck_secs, nv->deaths,
+	t2b_log("bot %d: %u s: goals reached %u (items %u of %d, detours %u) dropped %u refused %u, chases %u, stuck %u s, died %u, travelled %.0f; "
+	        "region %d reaches %d of %d", id, n / 60, nv->reached, nv->items, t2b_item_count(), nv->detours, nv->dropped, nv->refused, nv->chases, nv->stuck_secs, nv->deaths,
 	        nv->travelled, cur, reach, *(int *)T2B_VA(RVA_REGION_COUNT));
 	char v[16];
+	unsigned shots;
+	float damage;
 
+	t2b_fight_stats(id, &shots, &damage);
+	t2b_log("bot %d: %u s: %u bursts, %.0f damage within 1 s of one", id, n / 60, shots, damage);
 	if (cur >= 0 && reach < 200)
 		t2b_nav_explain(cur);
 	if (n == 0 && GetEnvironmentVariableA("T2B_EXPLAIN", v, sizeof v))

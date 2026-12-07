@@ -89,6 +89,7 @@
 #define RVA_REGION_COUNT 0xb14614u /* int */
 #define ACT_MOVEMENT 0x190 /* kMovementComponent *; +0xa0 clip flags */
 #define MOVE_CLIP 0xa0
+#define MOVE_VELOCITY 0x84 /* float[3], units per tic */
 #define CF_CHARACTER 0x2a029009u
 
 /* Objects and lifts (Documentation/engine/ai.md, Lifts) */
@@ -149,6 +150,7 @@ void t2b_fight_reset(int id);
 int t2b_fight_recent(int id, unsigned n);
 int t2b_fight_lost(int id, float out[3]);
 void t2b_fight_weapon(int id, uint8_t *p, unsigned n);
+void t2b_fight_stats(int id, unsigned *shots, float *damage);
 
 /* items.c */
 int t2b_item_goal(int id, const float *skip, float out[3], float *worth);

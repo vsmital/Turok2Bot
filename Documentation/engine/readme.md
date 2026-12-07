@@ -14,6 +14,7 @@ Reverse-engineered facts about `Turok2.exe`, one topic per file. Addresses and t
 | [players.md](players.md) | Player table, `kexPlayer`/`kexPuppet` fields, local players joining, split-screen views |
 | [ai.md](ai.md) | Regions, the region pathfinder, how `kexEnemyAIComponent` follows a route |
 | [items.md](items.md) | Pickups: finding them, what they give, taking, generator respawn |
+| [projectiles.md](projectiles.md) | Weapon shots: particle speeds, gravity, units of particle and puppet velocity |
 
 Topic files still to come, as the [roadmap](../roadmap.md) reaches them: `network.md` (game modes, replication, lobbies).
 
