@@ -32,6 +32,6 @@ Only the user accepts a milestone. A lot is done when its check has run, not whe
 | P4 | Suppress its viewport and HUD | Host sees one full-screen view |
 | P5 | Bot in a private online lobby: does a remote client see it? | Second machine or account sees it move |
 
-State 2026-12-07: P2 done (join through `gameMode->vfunc[20]`), P3 walks and turns (fire not yet verified), P4 holds without extra work (no input-active flag, no view). Details in [players](engine/players.md#player-tick-host).
+State 2026-12-07: P2 done (join through `gameMode->vfunc[20]`), P3 walks, turns and fires (melee; jump not yet tried), P4 holds without extra work (no input-active flag, no view). Details in [players](engine/players.md#player-tick-host).
 
 P5 decides the fallback: if extra local players cannot join hosted network games, bots must become fake network clients, a much larger job.

@@ -26,6 +26,40 @@ static void *game_mode(void)
 	return *(void **)(game() + GAME_MODE);
 }
 
+/* Current weapon's state byte and primary ammo, from the fire handler 0x37a930; -1 if none. */
+static void weapon_state(uint8_t *p, int *state, int *ammo)
+{
+	int cur = *(int *)(p + 0x1b0), n = *(int *)(p + 0x1a4);
+	uint8_t *arr = *(uint8_t **)(p + 0x198), *w;
+	int *a;
+
+	*state = *ammo = -1;
+	if (!arr || cur < 0 || cur >= n)
+		return;
+	w = *(uint8_t **)(arr + (size_t)cur * 0x20);
+	a = *(int **)(arr + (size_t)cur * 0x20 + 0x10);
+	if (w)
+		*state = w[0x270];
+	if (a)
+		*ammo = *a;
+}
+
+static void log_weapon(int id)
+{
+	static int last[MAX_PLAYERS][3], logged;
+	int st, am, cur = *(int *)(t2b_player(id) + 0x1b0);
+
+	weapon_state(t2b_player(id), &st, &am);
+	if (logged < 80 && (st != last[id][0] || am != last[id][1] || cur != last[id][2])) {
+		logged++;
+		t2b_log("player %d: tic %u weapon %d state %d ammo %d buttons %04x", id, g_tics[1], cur, st,
+		        am, *(uint16_t *)(t2b_player(id) + CMD_BUTTONS));
+	}
+	last[id][0] = st;
+	last[id][1] = am;
+	last[id][2] = cur;
+}
+
 /* The world tic reads each player's command from its first 0x88 bytes. */
 static void write_cmd(int id)
 {
@@ -59,8 +93,11 @@ static void pre_world_hook(void *a, void *b, void *c, void *d)
 {
 	g_orig_pre_world(a, b, c, d);
 	for (int id = 0; id < MAX_PLAYERS; id++)
-		if (g_is_bot[id] && *(uint8_t *)(t2b_player(id) + PL_PRESENT))
+		if (g_is_bot[id] && *(uint8_t *)(t2b_player(id) + PL_PRESENT)) {
+			log_weapon(0);
+			log_weapon(id);
 			write_cmd(id);
+		}
 }
 
 /* A host ticks a non-local player only per queued network command; bots tick as local ones. */

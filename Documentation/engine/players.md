@@ -67,6 +67,19 @@ From the script registrations in `0x294460` (method pointer is the `lea rdx` bef
 
 - The game mode's per-tic player loop `0x3343a0` walks ids 0-15. On a host (lobby driver active, `mgr+0x4c` not 0 or 3, driver `vfunc[6]` true) it asks `kexTurokGame` vtable `+0x198` (`IsLocalPlayerID(id)` `0x246830`: some localnum with the input-active flag maps to `id`). True: the puppet ticks once (`0x387310`) on the `kexPlayer`'s own command. False: it ticks once per network command queued at `kexPlayer+0x240` (count `+0x24c`, at most 4 or 15 per tic, popped by `0x37c7f0`/`0x37d3c0`).
 - A local player without the input-active flag is therefore treated as remote and never ticks. Returning true from `+0x198` for its id makes it tick on the command written into the `kexPlayer`, with no viewport (run 2026-12-07). Other callers of `+0x198`: team change `0x348660`, kick menu `0x34ae50`.
+
+## Weapons (`kexPlayer`)
+
+Read by the fire handler `0x37a930` (buttons bit 0 fire, bit 7 alt-fire):
+
+| Off | Type | Meaning | Status |
+|---|---|---|---|
+| `+0x198` | ptr | weapon entries, stride 0x20: `+0` weapon object, `+0x10`/`+0x18` ammo pointers (`int` count at `+0`; null for melee) | candidate |
+| `+0x1a4` | int | weapon entry count | candidate |
+| `+0x1b0` | int | current weapon index | candidate |
+| weapon `+0x270` | u8 | weapon state: 0 idle, 3 on a fire press, then 7, then 0 (run 2026-12-07) | confirmed |
+
+A bot's fire press (bit 0 for 10 tics every 120) took its starting weapon (index 24, no ammo) through 3 -> 7 -> 0 at nearly every press; the host's stayed 0 (run 2026-12-07).
 - A client (non-host) receives players as packets in `0x26e650`, which sets `m_clientPlayerID`/active for its own local entries.
 
 ## Split-screen views
