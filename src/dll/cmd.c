@@ -1,0 +1,28 @@
+#include "engine.h"
+#include <string.h>
+
+static void bot_cmd(void);
+
+static t2b_cmd_t g_bot_cmd = {"bot", NULL, bot_cmd, 0, {0}};
+
+static void bot_cmd(void)
+{
+	int argc = t2b_cmd_argc();
+	const char *sub = argc > 1 ? t2b_cmd_argv(1) : "";
+
+	if (!strcmp(sub, "version") || argc < 2) {
+		t2b_print("turok2bot: usage: bot version | bot args <...>");
+		return;
+	}
+	if (!strcmp(sub, "args")) {
+		for (int i = 0; i < argc; i++)
+			t2b_print("  argv[%d] = \"%s\"", i, t2b_cmd_argv(i));
+		return;
+	}
+	t2b_print("turok2bot: unknown subcommand \"%s\"", sub);
+}
+
+int t2b_cmd_init(void)
+{
+	return t2b_cmd_link(&g_bot_cmd);
+}
