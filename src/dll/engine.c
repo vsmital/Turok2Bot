@@ -8,7 +8,6 @@ typedef void (*vfn_lock_t)(void *self, void *h, int zero);
 typedef void (*vfn_unlock_t)(void *self, void *h);
 typedef void (*vfn_print_t)(void *self, const char *msg);
 
-#define VSLOT(obj, off) (*(void **)(*(uintptr_t *)(obj) + (off)))
 
 static void *cmd_mutex(void)
 {
@@ -95,4 +94,14 @@ void t2b_cmd_execute(const char *text)
 {
 	((void (*)(void *, const char *, int, void *, void *))T2B_VA(RVA_CMD_EXECUTE_TEXT))(
 		NULL, text, 0, NULL, NULL);
+}
+
+void t2b_add_local_player(void)
+{
+	((void (*)(void))T2B_VA(RVA_CMD_ADDLOCALPLAYER))();
+}
+
+int t2b_count_local_users(void)
+{
+	return ((int (*)(void))T2B_VA(RVA_COUNT_LOCAL_USERS))();
 }

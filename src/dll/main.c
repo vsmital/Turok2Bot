@@ -20,6 +20,7 @@ static void attach(HMODULE self)
 	}
 	t2b_log("build %s", t2b_builds[build].name);
 	t2b_log("frame hook %s", t2b_frame_init() ? "installed" : "FAILED");
+	t2b_log("input hook %s", t2b_bots_init() ? "installed" : "FAILED");
 }
 
 BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID reserved)

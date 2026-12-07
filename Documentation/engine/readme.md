@@ -10,8 +10,10 @@ Reverse-engineered facts about `Turok2.exe`, one topic per file. Addresses and t
 | [commands.md](commands.md) | Console command table and notable commands |
 | [gameloop.md](gameloop.md) | Frame loop, `kexGameLoop` states, per-frame hook points, logging |
 | [formats.md](formats.md) | `game.kpf`, scripts, defs, levels, map rotations |
+| [input.md](input.md) | Per-player commands: actions, buttons, analog axes, where to inject |
+| [players.md](players.md) | Player table, `kexPlayer`/`kexPuppet` fields, local players joining, split-screen views |
 
-Topic files still to come, as the [roadmap](../roadmap.md) reaches them: `input.md` (per-player input), `players.md` (local players, split-screen, `kexPlayer`/`kexPuppet`), `ai.md` (`kexEnemyAIComponent`, pathfinder, regions), `network.md` (game modes, replication, lobbies).
+Topic files still to come, as the [roadmap](../roadmap.md) reaches them: `players.md` (local players, split-screen, `kexPlayer`/`kexPuppet`), `ai.md` (`kexEnemyAIComponent`, pathfinder, regions), `network.md` (game modes, replication, lobbies).
 
 ## Status
 

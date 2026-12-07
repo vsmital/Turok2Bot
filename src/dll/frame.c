@@ -53,6 +53,7 @@ static void tick_hook(void *game)
 		t2b_log("tic %llu: %s", g_tics, in_map ? "entered a map" : "not in a map");
 		g_in_map = in_map;
 	}
+	t2b_bots_tic(in_map, in_map ? *(int *)((uint8_t *)loop + 8) : 0);
 	if (in_map && g_tics % 600 == 0)
 		t2b_log("tic %llu: level tic %d", g_tics, *(int *)((uint8_t *)loop + 8));
 }

@@ -10,11 +10,47 @@
 #define RVA_PLATFORM_MUTEX 0xb05fb8u /* object; vtable +0x50 create, +0x58 lock, +0x60 unlock */
 #define RVA_CMD_MUTEX_HANDLE 0xc66630u
 #define RVA_CMD_EXECUTE_TEXT 0x1525b0u /* void (void *, const char *text, int source, void *, void *filter) */
+#define RVA_CMD_ADDLOCALPLAYER 0x35a340u /* void (void): handler of addlocalplayer */
 #define RVA_PLATFORM_APP 0xb05ec0u /* object; vtable +0x160 Print(this, const char *) */
 #define RVA_VT_TUROKGAME 0x89c7f8u /* kexTurokGame vtable */
 #define VT_TUROKGAME_TICK 4 /* void (kexTurokGame *), once per tic in every state */
+#define VT_TUROKGAME_IS_LOCAL_ID 51 /* bool (game, int id) 0x246830: some input-active localnum maps to id */
 #define RVA_VT_PLAYLOOP 0x89f848u /* kexPlayLoop vtable: the current loop while a map runs */
 #define GAME_CUR_LOOP 0x141d8u /* kexGameLoop * in kexTurokGame */
+#define RVA_COUNT_LOCAL_USERS 0x36f460u /* int (void): signed-in local users */
+
+/* Per-local-player commands: 8 x 0x88 in .data, filled each tic inside kexTurokGame::Tick. */
+#define RVA_LOCAL_CMDS 0xbc69b0u
+#define LOCAL_CMD_SIZE 0x88
+#define CMD_YAW 0x14 /* float delta */
+#define CMD_PITCH 0x18
+#define CMD_FORWARD 0x2c /* float, >0 forward */
+#define CMD_SIDE 0x30 /* float, >0 right */
+#define CMD_BUTTONS 0x50 /* uint16, bit = action */
+#define BTN_ATTACK 0x1
+#define BTN_JUMP 0x2
+#define BTN_CROUCH 0x40
+#define BTN_ALTATTACK 0x80
+#define SITE_PRE_WORLD 0x247b5au /* call 0x272d60 after the command copy, before the world tic */
+#define RVA_PRE_WORLD 0x272d60u
+
+/* kexTurokGame g_game and its players */
+#define RVA_GAME 0xba3ae0u
+#define GAME_MODE 0x14138u /* kexGameMode * */
+#define GAME_PLAYERS 0x14228u /* kexPlayer[16]; a player starts with its 0x88-byte command */
+#define PLAYER_SIZE 0x3a8
+#define MAX_PLAYERS 16
+#define MAX_LOCALPLAYERS 8
+#define PL_STATE 0x110 /* int: 0 absent, 1 joined, 3 in game */
+#define PL_PUPPET 0x118 /* kexPuppet * */
+#define PL_PRESENT 0x3a2 /* uint8 */
+#define ACT_ORIGIN 0x20 /* float[3] */
+#define ACT_YAW 0x38
+#define ACT_HEALTH 0x70 /* float */
+#define RVA_VT_GAMEMODE_SP 0x8acd40u
+#define GM_PLAYER_JOINED 20 /* kexGameMode vfunc (gm, id): what a remote joiner gets */
+
+#define VSLOT(obj, off) (*(void **)(*(uintptr_t *)(obj) + (off)))
 
 typedef struct t2b_cmd {
 	const char *name;
@@ -30,3 +66,12 @@ const char *t2b_cmd_argv(int i);
 void t2b_print(const char *fmt, ...);
 int t2b_cmd_link(t2b_cmd_t *rec);
 void t2b_cmd_execute(const char *text);
+void t2b_add_local_player(void);
+int t2b_count_local_users(void);
+
+/* bots.c */
+void t2b_bots_tic(int in_map, int level_tic);
+int t2b_bot_add(void);
+int t2b_bots_init(void);
+void t2b_bot_status(void);
+uint8_t *t2b_player(int id);

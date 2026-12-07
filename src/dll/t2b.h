@@ -19,3 +19,4 @@ int t2b_build_detect(char sha_hex[65]);
 extern uintptr_t t2b_base;
 #define T2B_VA(rva) ((void *)(t2b_base + (rva)))
 int t2b_hook_vtable(uint32_t vtable_rva, int slot, void *fn, void **orig);
+int t2b_hook_call(uint32_t site_rva, uint32_t expect_rva, void *fn, void **orig);

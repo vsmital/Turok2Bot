@@ -11,7 +11,15 @@ static void bot_cmd(void)
 	const char *sub = argc > 1 ? t2b_cmd_argv(1) : "";
 
 	if (!strcmp(sub, "version") || argc < 2) {
-		t2b_print("turok2bot: usage: bot version | bot args <...>");
+		t2b_print("turok2bot: usage: bot add | bot status | bot args <...>");
+		return;
+	}
+	if (!strcmp(sub, "add")) {
+		t2b_print("turok2bot: adding a local player (%d added so far)", t2b_bot_add());
+		return;
+	}
+	if (!strcmp(sub, "status")) {
+		t2b_bot_status();
 		return;
 	}
 	if (!strcmp(sub, "args")) {

@@ -1,0 +1,120 @@
+# Players
+
+Build 22373491. How players are stored, how a local player joins a match, and what decides the split-screen views. All entries `candidate` (Ghidra and capstone reads, no run yet). `game` is `g_game` (`kexTurokGame`, `.data` `0xba3ae0`); `slot N` is its vtable slot (`0x89c7f8 + 8N`).
+
+## Player table
+
+`kexPlayer` (no RTTI) is an array of `MAX_PLAYERS` = 16 structs embedded in `game`, stride `0x3a8`, at `game+0x14228` (`.data` `0xbb7d08`). Player id = array index. Local players map to ids through per-localnum arrays, `MAX_LOCALPLAYERS` = 8.
+
+| Where | Type | Meaning | Evidence |
+|---|---|---|---|
+| `game+0x14228 + id*0x3a8` | `kexPlayer[16]` | all players, local and remote | `GetPlayer` slot 52 `0x246af0` returns it; asserts `id >= 0 && id < MAX_PLAYERS` (`id > 0xf`) |
+| `game+0x17ca8 + localnum` | `uint8[8]` | `m_clientPlayerID[localnum]` (player id of a local view) | assert string in `0x246590`; set by slot 38 `0x2460b0` |
+| `game+0x141e8 + localnum*8` | `kexPlayer *[8]` | cached `&players[m_clientPlayerID[localnum]]` | written only by slot 38 and `Init` (`0x24363e`) |
+| `game+0x17cb0 + localnum` | `uint8[8]` | second id per localnum (same value in both callers; meaning open) | slot 39 `0x2461b0` |
+| `game+0x17cb8 + localnum` | `uint8[8]` | local view active | slot 40 `0x2462a0` sets, slot 41 `0x246330` reads |
+| `game+0x14138` (`.data` `0xbb7c18`) | `kexGameMode *` | current game mode | `kexPlayLoop::Start` calls `[*0xbb7c18]+0x70/+0xa8` per id |
+
+Accessors (all `__fastcall(game, ...)`): slot 38 `SetClientPlayerID(localnum, id)`, 39 `0x2461b0 (localnum, id)`, 40 `SetLocalActive(localnum, bool)`, 41 `IsLocalActive(localnum)`, 42 `0x246870` count of local views (active and puppet non-null), 44 `0x246a90 LocalNumOfPlayer(kexPlayer*)` (-1 if not local), 45 `0x2463c0 SetupLocalPlayers(count)`, 47 `0x246590 LocalPlayer(localnum)` -> `kexPlayer*`, 48 `0x246680 ClientPlayerID(localnum)`, 49 `0x246770 IsLocalPlayer(kexPlayer*)`, 50 `0x2467d0 IsLocalPuppet(actor)`, 51 `0x246830 IsLocalPlayerID(id)`, 52 `0x246af0 GetPlayer(id)`, 53 `0x246b80 SetPlayerActiveInGame(id)` (string `kexTurokGame::SetPlayerActiveInGame`).
+
+Iterate all players: `for id in 0..15: p = game+0x14228+id*0x3a8`, present when `p+0x3a2 != 0`. Local views: `for localnum in 0..7 if game[0x17cb8+localnum]: p = GetPlayer(game[0x17ca8+localnum])`. The script global `kPlayer LocalPlayer` is bound to `LocalPlayer(0)` at registration (`0x294bcf`).
+
+## kexPlayer fields
+
+| Off | Type | Meaning | Evidence |
+|---|---|---|---|
+| `+0x110` | int | state: 0 absent, 1 set up as local / joined, 2 after spawn with `+0x3a1`, 3 in game | `SetupLocalPlayers` writes 1; `SetPlayerActiveInGame` and DM `0x335310` write 3; DM `PlayerBeginLevel` `0x32d0e0` writes 0/2/3 |
+| `+0x118` | `kexPuppet *` | `m_pActor` | script `kPlayer::Actor` `0x200260`; assert `m_pActor` in `player.cpp`; `0x389490` attaches a puppet |
+| `+0x120` | int | player id | `PlayerNumber` `0x23fdb0` |
+| `+0x128` | `kexStr` | name (`playername` lobby key) | `PlayerName` `0x378ac0`; `0x268630` copies `playername` |
+| `+0x150` | `kexStr` | skin | `PlayerSkin` `0x23fdc0` |
+| `+0x190` | int | team | `Team` `0x20e330` |
+| `+0x1d9` | bool | `g_autoswitchnewweapon` | `0x268630`, `0x251ed0` |
+| `+0x200` | `kexRenderView *` | this player's view; `== g_pRenderView[id]` (`.data` `0xbc6df0`, 16 pointers); view `+0x60` camera origin | `kexPlayLoop::Draw` `0x280c40`; `0x249660` reads `+0x60..0x68` |
+| `+0x230..+0x23c` | int x4 | viewport x, y, w, h | `0x37aec0` writes them |
+| `+0x280` | `kexSharedPtr<lobbyPlayer_s>` | lobby entry; lobby entry `+0x48` points back here | `0x268630`, `0x26e650` |
+| `+0x3a1` | bool | spawn-pending flag read by `PlayerBeginLevel` (meaning open) | `0x32d0e0` |
+| `+0x3a2` | bool | present in the match | set by join `0x268630`/`0x26e650`, cleared by leave `0x268f50` |
+
+Score, frags, deaths: not found on `kexPlayer`. `SetPlayerActiveInGame` zeroes `+0x1b4` (= -1), `+0x1bc`, `+0x1e4..+0x1fb`, `+0x208` (likely per-life stats); the scoreboard `0x261c50` reads frags/deaths from its own 0x30-byte rows (`+0xc`, `+0x10`).
+
+## kexPuppet / kexActor fields
+
+From the script registrations in `0x294460` (method pointer is the `lea rdx` before each declaration):
+
+| Off | Type | Meaning | Getter |
+|---|---|---|---|
+| `+0x20` | `kVec3` | origin | `Origin` `0xfb700` |
+| `+0x38` | `kAngle` (float) | yaw | `Yaw` `0xfd390` |
+| `+0x3c` | `kAngle` (float) | pitch | `Pitch` `0x293690` |
+| `+0x70` | float | health | `Health` `0x1ff010` |
+| `+0x84` | uint32 | actor flags; `0x8000` tested by `kexPlayLoop::Start` before re-spawning | `Flags` `0x1ff020` |
+| `+0x188` | `kexWorldComponent *` | collision; `+0x68` region pointer (`(r - *0xb14608)/0x188` = region index) | `WorldComponent` `0x1feff0`; `0x246b80` |
+| `+0x190` | `kexMovementComponent *` | movement; velocity `kVec3` at component `+0x84` | `MovementComponent` `0x215f70`, `Velocity` `0x1ff020` |
+| `+0x228` | `kexPlayer *` | owner | `0x389490` writes it |
+| `+0x230` | uint | player flags | `kPuppet::PlayerFlags` `0x252960` |
+
+## Joining
+
+- Match start (lobby state 2): `kexTurokGame::Start` registers lambda_1 (`0x2522a0` -> `0x244450`) on lobby-state changes. State 2 calls `SetupLocalPlayers(driver->vfunc[2]())` (local lobby: `0xfc350`, local player count `driver+0x2c`), sets each local lobby player's `InGame` = 1, then `NewMultiplayerGame` (slot 67, `0x24d840`). `SetupLocalPlayers(n)` clears players 1-15, then for `localnum < n`: active = 1, `m_clientPlayerID[localnum] = localnum`, state 1. Every other caller passes 1 (new game, load, `map`); `testsplitscreen N` passes N.
+- `addlocalplayer` -> `AddLocalPlayer` `0xa3ef0` -> `localLobbyDriver` vtable `0x84ebb0` slot 1 `0xfba10`: appends a `lobbyPlayer_s` (`+0x40` localnum, `+0x44` is-local), sets `playername`, `IsSplitscreen` for localnum > 0, and, when `mgr+0x4c == 2` (in game), fires lobby-player event 0 through the listener map `0xa26c0`.
+- `kexTurokGame::Start` lambda_2 (`0x89c550`, call `0x252060`): event 0 -> `OnLobbyPlayerJoined` `0x268630`, 1 -> leave `0x268f50`, 2 on a local entry -> quit to title. The chat line `{} connected` comes from the UI listener `0x2c7f80` (`chat_joined`).
+- `OnLobbyPlayerJoined` on the host or offline (`driver->vfunc[6]`, local driver `0x56c50` returns 1): a **local** entry takes `players[localnum]` (id = localnum), sets `+0x3a2`, name, skin, `+0x1d9`, and returns. It does not set the local-active flag, does not call `SetupLocalPlayers`, and does not call the game mode. A **remote** entry (with `InGame` = "1") takes the first free id, then calls `gameMode->vfunc[20]` (`+0xa0`, DM `0x32d0b0`: state 3, spawn via `0x32d800`), so it spawns at once.
+- `kexPlayLoop::Start` `0x280500` calls, for each of the 16 ids, `gameMode->vfunc[14]` (`+0x70`, DM `FindPlayerStart` `0x32c480`: spawns a puppet, class 20000, at a player start, attaches it with `0x389490`) when the player has no puppet, then `vfunc[21]` (`+0xa8`, DM `0x32d0e0` `PlayerBeginLevel`: absent -> state 0; present -> spawn, state 2 or 3). So every id has a puppet from level start, absent ones in state 0 with health 0 (run 2026-12-07).
+- Hence a local player added mid-match has a puppet but stays in state 0 until the next level start. Calling `gameMode->vfunc[20]` for its id puts it in state 3 at a player start with health 100 (run 2026-12-07, Rok Match, local lobby).
+
+## Player tick (host)
+
+- The game mode's per-tic player loop `0x3343a0` walks ids 0-15. On a host (lobby driver active, `mgr+0x4c` not 0 or 3, driver `vfunc[6]` true) it asks `kexTurokGame` vtable `+0x198` (`IsLocalPlayerID(id)` `0x246830`: some localnum with the input-active flag maps to `id`). True: the puppet ticks once (`0x387310`) on the `kexPlayer`'s own command. False: it ticks once per network command queued at `kexPlayer+0x240` (count `+0x24c`, at most 4 or 15 per tic, popped by `0x37c7f0`/`0x37d3c0`).
+- A local player without the input-active flag is therefore treated as remote and never ticks. Returning true from `+0x198` for its id makes it tick on the command written into the `kexPlayer`, with no viewport (run 2026-12-07). Other callers of `+0x198`: team change `0x348660`, kick menu `0x34ae50`.
+- A client (non-host) receives players as packets in `0x26e650`, which sets `m_clientPlayerID`/active for its own local entries.
+
+## Split-screen views
+
+- `kexPlayLoop::Draw` `0x280c40` loops `localnum` 0-7; for each with the active flag it lays out the viewport (`0x37aec0`), creates `g_pRenderView[id]` on demand, and renders `players[m_clientPlayerID[localnum]]`. `kexPlayLoop::Start` asserts `g_pRenderView[pnum].Get()` for the same loop.
+- `0x37aec0(kexPlayer *)`: `n` = slot 42 (active local views whose player has a puppet), `i` = slot 44 (localnum); `n < 2` full screen; `n == 2` halves by `r_verticalsplitscreen`; more: a grid. Single-view post-processing also keys off `n < 2` (`0x280dc1`).
+- The view count depends only on the per-localnum active flag (and a puppet), not on how many `kexPlayer` slots are present. A player that is present (`+0x3a2`), spawned and in state 3 with its active flag clear has no viewport.
+
+## Open
+
+- Whether gameplay (input, HUD, `IsLocalPlayer`) needs the active flag for a local player whose view we suppress; how a player with `+0x3a2` but no local flag reads input (see [input.md](input.md)).
+- Whether the next map in the same match re-runs `SetupLocalPlayers` (it does not run on `kexPlayLoop::Start`); so a mid-match `addlocalplayer` player may come back without a view, which suits bots.
+- Whether calling `gameMode->vfunc[20](gm, id)` after `addlocalplayer` spawns a local player mid-match as it does a remote one.
+- `vfunc[14]` spawns puppets for absent ids too; what `0x3791d0` does to them.
+- `mgr+0x4c` values (2 = in game from `0x244450`); slot 39's array; `+0x3a1`; score and frag fields.
+
+## RVA table
+
+| Name | RVA | Evidence | Status |
+|---|---|---|---|
+| `kexTurokGame::SetClientPlayerID` (slot 38) | `0x2460b0` | writes `game+0x17ca8[l]`, `game+0x141e8[l]` | candidate |
+| slot 39 (second per-localnum id) | `0x2461b0` | writes `game+0x17cb0[l]` | candidate |
+| `SetLocalActive` / `IsLocalActive` (slots 40, 41) | `0x2462a0` / `0x246330` | `game+0x17cb8[l]` | candidate |
+| `NumLocalViews` (slot 42) | `0x246870` | counts active with puppet | candidate |
+| `LocalNumOfPlayer` (slot 44) | `0x246a90` | -1 when not local | candidate |
+| `SetupLocalPlayers(count)` (slot 45) | `0x2463c0` | clamps 1..8; `testsplitscreen` and lobby start | candidate |
+| `LocalPlayer(localnum)` (slot 47) | `0x246590` | `m_clientPlayerID` assert | candidate |
+| `ClientPlayerID(localnum)` (slot 48) | `0x246680` | same assert | candidate |
+| `IsLocalPlayer(kexPlayer*)` (slot 49) | `0x246770` | loop over active localnums | candidate |
+| `GetPlayer(id)` (slot 52) | `0x246af0` | `game+0x14228+id*0x3a8` | candidate |
+| `SetPlayerActiveInGame(id)` (slot 53) | `0x246b80` | its log string | candidate |
+| `kexTurokGame::NewMultiplayerGame` (slot 67) | `0x24d840` | its log strings | candidate |
+| `kexTurokGame::Start` (slot 2) | `0x243710` | registers lambdas named `Start@kexTurokGame` | candidate |
+| lobby-state lambda body | `0x244450` | state 2 -> `SetupLocalPlayers`, `InGame`, `NewMultiplayerGame` | candidate |
+| lobby-player lambda | `0x252060` | vtable `0x89c550` slot 2 | candidate |
+| `OnLobbyPlayerJoined` | `0x268630` | event 0 handler | candidate |
+| `OnLobbyPlayerLeft` | `0x268f50` | event 1 handler | candidate |
+| client player-joined packet | `0x26e650` | sets local mapping on clients | candidate |
+| `localLobbyDriver::AddLocalPlayer` | `0xfba10` | vtable `0x84ebb0` slot 1; `IsSplitscreen` | candidate |
+| `localLobbyDriver` local count | `0xfc350` | slot 2, `driver+0x2c` | candidate |
+| lobby-player listener map | `0xa26c0` | static at `0xc65c30` | candidate |
+| `AttachPuppet(puppet, id)` | `0x389490` | `players[id]+0x118 = puppet`, `puppet+0x228 = player` | candidate |
+| `kexGameModeDM::FindPlayerStart` (vfunc 14) | `0x32c480` | its log strings | candidate |
+| `kexGameModeDM` vfunc 20 (player joined) | `0x32d0b0` | `0x335310` + `0x32d800` | candidate |
+| `kexGameModeDM` vfunc 21 (`PlayerBeginLevel`) | `0x32d0e0` | called per id by `kexPlayLoop::Start` | candidate |
+| `SetViewport(kexPlayer*)` | `0x37aec0` | `r_verticalsplitscreen` | candidate |
+| `kexPlayLoop::Start` / `Draw` | `0x280500` / `0x280c40` | `g_pRenderView[pnum]` assert, view loop | candidate |
+| players array | `.data` `0xbb7d08` (`game+0x14228`) | stride `0x3a8`, 16 | candidate |
+| `m_clientPlayerID[8]` / active `[8]` | `.data` `0xbbb788` / `0xbbb798` | `game+0x17ca8` / `+0x17cb8` | candidate |
+| `g_pRenderView[16]` | `.data` `0xbc6df0` | Draw/Start | candidate |
+| current game mode | `.data` `0xbb7c18` (`game+0x14138`) | PlayLoop::Start | candidate |
