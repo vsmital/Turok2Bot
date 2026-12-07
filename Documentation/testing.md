@@ -5,7 +5,7 @@
 - Split-screen or a private lobby only. Never put an experimental build into a public lobby or another person's game.
 - Nothing is written into the Steam install. Close the game after each run.
 - No cheat commands (`map`, `give*`, `god`, ...) without the user's consent: they disable achievements.
-- Back up `%USERPROFILE%\Saved Games\Nightdive Studios\Turok 2 - Seeds of Evil\``saves/` before the first run of a new milestone: the game writes there on exit.
+- Back up `%USERPROFILE%\Saved Games\Nightdive Studios\Turok 2 - Seeds of Evil\saves\` before the first run of a new milestone: the game writes there on exit.
 
 ## Static checks
 
