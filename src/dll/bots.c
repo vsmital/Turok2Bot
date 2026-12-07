@@ -36,7 +36,10 @@ typedef struct {
 	unsigned goal_tic; /* tic the goal was picked */
 	float last_pos[3]; /* for the stuck check */
 	unsigned stuck; /* seconds without progress */
-	unsigned reached, dropped, stuck_secs, refused, deaths, chases; /* stats; refused: goals with no route */
+	unsigned reached, dropped, stuck_secs, refused, deaths, chases, items; /* stats; refused: goals with no route */
+	int item_goal; /* the goal is a pickup */
+	float skip[3]; /* a pickup with no route, avoided for 10 s */
+	unsigned skip_tic;
 	float travelled;
 	int path[PATH_MAX]; /* regions from where the route was planned to the goal */
 	int path_len, path_pos;
@@ -109,6 +112,10 @@ static int fixed_goal(float out[3])
 
 static void drop_goal(int id, bot_nav_t *nv, const char *why)
 {
+	if (nv->item_goal) {
+		memcpy(nv->skip, nv->goal, sizeof nv->skip);
+		nv->skip_tic = g_tics[id];
+	}
 	nv->dropped++;
 	nv->have_goal = 0;
 	nv->stuck = 0;
@@ -155,6 +162,7 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 			nv->have_goal = 1;
 			nv->goal_tic = n;
 			nv->stuck = 0;
+			nv->item_goal = 0;
 			nv->chases++;
 		}
 	}
@@ -169,12 +177,25 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 	} else if (t2b_nav_probe(pup, clip)) {
 		return;
 	} else if (!nv->have_goal) {
-		if (!(fixed_goal(nv->goal) || random_goal(nv->goal)))
-			return; /* try another next tic */
+		float worth = 0.0f;
+		int item = 0;
+
+		if (!fixed_goal(nv->goal)) {
+			item = t2b_item_goal(id, nv->skip_tic && n - nv->skip_tic < 600 ? nv->skip : NULL, nv->goal, &worth);
+			if (!item && !random_goal(nv->goal))
+				return; /* try another next tic */
+		}
 		if (!replan(nv, cur)) {
 			nv->refused++;
+			if (item) {
+				memcpy(nv->skip, nv->goal, sizeof nv->skip);
+				nv->skip_tic = n;
+			}
 			return;
 		}
+		nv->item_goal = item;
+		if (item)
+			t2b_log("bot %d: item worth %.0f at (%.0f %.0f %.0f)", id, worth, nv->goal[0], nv->goal[1], nv->goal[2]);
 		nv->have_goal = 1;
 		nv->goal_tic = n;
 		nv->stuck = 0;
@@ -185,6 +206,12 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 	if (dist2d(pos, nv->goal) < (g_follow ? 128.0f : 64.0f) && fabsf(pos[2] - nv->goal[2]) < 96.0f) {
 		if (!g_follow) {
 			nv->reached++;
+			nv->items += nv->item_goal;
+			if (nv->item_goal) {
+				/* Taken or refused: either way not the next goal. */
+				memcpy(nv->skip, nv->goal, sizeof nv->skip);
+				nv->skip_tic = n;
+			}
 			nv->have_goal = 0;
 			t2b_log("bot %d: goal reached in %.1f s", id, (n - nv->goal_tic) / 60.0f);
 		}
@@ -281,8 +308,8 @@ static void log_stats(int id, unsigned n)
 	uint8_t *pup = *(uint8_t **)(t2b_player(id) + PL_PUPPET);
 	int cur = pup ? t2b_nav_puppet_region(pup) : -1, reach = cur >= 0 ? t2b_nav_plan(cur, -1, NULL, 0) : 0;
 
-	t2b_log("bot %d: %u s: goals reached %u dropped %u refused %u, chases %u, stuck %u s, died %u, travelled %.0f; "
-	        "region %d reaches %d of %d", id, n / 60, nv->reached, nv->dropped, nv->refused, nv->chases, nv->stuck_secs, nv->deaths,
+	t2b_log("bot %d: %u s: goals reached %u (items %u of %d) dropped %u refused %u, chases %u, stuck %u s, died %u, travelled %.0f; "
+	        "region %d reaches %d of %d", id, n / 60, nv->reached, nv->items, t2b_item_count(), nv->dropped, nv->refused, nv->chases, nv->stuck_secs, nv->deaths,
 	        nv->travelled, cur, reach, *(int *)T2B_VA(RVA_REGION_COUNT));
 	char v[16];
 

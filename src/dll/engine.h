@@ -51,7 +51,7 @@
 #define WEAPON_ENTRY_SIZE 0x20
 #define WENT_OWNED 0x8 /* u8 */
 #define WENT_AMMO 0x10 /* ammo *: int count at +0; null for weapons without ammo */
-#define AMMO_DEF 0x8
+#define AMMO_DEF 0x8 /* ammo def: +0 int max */
 #define AMMODEF_RECHARGE 0x40 /* u8 bRecharge */
 #define WPN_FLAGS 0x31a /* u16 */
 #define WPN_ALLOW_MP 0x4
@@ -92,6 +92,12 @@
 #define CF_CHARACTER 0x2a029009u
 
 /* Objects and lifts (Documentation/engine/ai.md, Lifts) */
+#define OBJ_REMOVED 0x68 /* u8: Remove() ran; the object waits to be freed */
+#define RVA_VT_WEAPON_PICKUP 0x89ebd8u
+#define RVA_VT_AMMO_PICKUP 0x89e738u
+#define RVA_VT_HEALTH_PICKUP 0x89e988u
+#define RVA_VT_LIFEFORCE_PICKUP 0x89ed00u
+#define PICKUP_ARG 0x278 /* weapon index, ammo def *, health amount (+0x27c u8 mortalwound) */
 #define RVA_OBJECT_LIST 0xbb7bf0u /* head node {next, prev}; node at obj+8, node+0x10 = obj */
 #define RVA_CLASS_ACTOR 0xb0b4b0u /* kexActor class info */
 #define CLASS_ID 0x8
@@ -143,6 +149,10 @@ void t2b_fight_reset(int id);
 int t2b_fight_recent(int id, unsigned n);
 int t2b_fight_lost(int id, float out[3]);
 void t2b_fight_weapon(int id, uint8_t *p, unsigned n);
+
+/* items.c */
+int t2b_item_goal(int id, const float *skip, float out[3], float *worth);
+int t2b_item_count(void);
 
 /* nav.c */
 int t2b_nav_find(uint8_t *puppet, const float goal[3], uint32_t clip, float out[3], int *from, int *to);

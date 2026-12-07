@@ -81,6 +81,16 @@ Build 22373491 ([binary.md](binary.md)). RVAs; add the module base at run time. 
 | `Clip_StaticMeshes(state)` / `Clip_ActorJoints(state)` / `Clip_ActorBoxes(state)` | `0x21eac0` / `0x21eeb0` / `0x216750` | `cmodel_trace.cpp`; static meshes from `g_world+0x80` (triangles `0x21dfb0`); joints need `CF_COLLIDEJOINTS` without `CF_NOCLIPACTORS` (`ACTOR_NODES_COUNT`); boxes skip on `0x400040` | candidate |
 | `Clip_Regions(state, region)` / `Clip_Edges(state)` | `0x21c8e0` / `0x21b970` | non-`CF_POLYCOLLISION` path of `0x220290`; result 1/2 (`CF_COLLIDECEILING` test) and 3 (needs `CF_CLIPEDGES`) | candidate |
 | `kexEnemyAIComponent` can-see-target(ai, kexActor *target) -> bool | `0x2efda0` | `enemyAITarget.cpp`; eye-to-eye `Clip_Trace` 0x10400; true iff result 4 and `out->collider+8 == target` | candidate |
+| `kexPickup` factory / ctor | `0x278bb0` / `0x278c90` | Allocates 0x278 with `pickup.cpp`; ctor stores `kexPickup` vtable, asserts `m_pWorldComponent` | candidate |
+| Pickup def parsers (vtable slot 11): base / weapon / ammo / health / lifeforce / inventory | `0x2792e0` / `0x2799c0` / `0x279e50` / `0x27a1b0` / `0x279690` / `0x27ab90` | Each looks up its `pickup.*` keys and stores them ([items.md](items.md#what-it-gives)) | candidate |
+| Pickup `OnTouch(pickup, toucher)` (vtable slot 16): base / weapon / ammo / health | `0x278f20` / `0x279920` / `0x279d20` / `0x27a110` | Check toucher is-a `kexPuppet` (id `0xb1ba98`), call the give function, then `0x278f40` | candidate |
+| `Pickup_Consume(pickup, toucher)` | `0x278f40` | Net message 0x15, `OnPickupInRegion`, `OnTouch` events, then vtable slot 9 | candidate |
+| `kexActor::Remove` (vtable slot 9) | `0x221300` | Sets `obj+0x68` = 1 when `0x269730` allows | candidate |
+| `Player_GiveWeapon(kexPlayer *, int index, int ammo)` / `Player_GiveHealth(kexPlayer *, int amount, bool mortalwound)` | `0x379890` / `0x379a30` | Called by the weapon / health `OnTouch`; set entry `+8` / puppet `+0x70` | candidate |
+| `AmmoDef_Find(?, const char *name)` | `0x27b290` | Hash table `.data` `0xbc6e70` (2048 buckets), name at node `+0x50`, returns node `+8` | candidate |
+| Pickup tick (vtable slot 6) | `0x278e60` | Sets `wc+0xd4` = 81.92 if 0, `wc+0xdc` = `wc+0xd4`; spins yaw | candidate |
+| `Clip_ActorBoxes` touch call | `0x216aed` | `call [rax+0x80]` on an overlapping actor with the mover (`state+0xa8`) as argument | candidate |
+| `kexGeneratorComponent` tick / spawn / modes | `0x3020f0` / `0x302c40` / `0x302ff0`, `0x3030b0`, `0x303370` | Prunes removed objects; spawns `singleObjectType` at the owner origin; `MODE_Setup`, `MODE_WaitTick`, `MODE_Produce` registered in `0x3026d0` ([items.md](items.md#respawning)) | candidate |
 
 Names in this table are ours unless a string in the binary gives them.
 
@@ -98,6 +108,9 @@ From `vendor/<build>/analysis/rtti.tsv`; see [classes.md](classes.md).
 | `kexActor` | `0x898d58` | 36 | confirmed (RTTI) |
 | `kexModeStateComponent` | `0x8a8fd8` | 21 | confirmed (RTTI) |
 | `kexGameModeDM` | `0x8ab210` | 40 | confirmed (RTTI) |
+| `kexPickup` | `0x89eab0` | 36 | confirmed (RTTI) |
+| `kexWeaponPickup` / `kexAmmoPickup` / `kexHealthPickup` / `kexLifeForcePickup` / `kexInventoryPickup` / `kexFlashLightPickup` / `kexFragTagPickup` | `0x89ebd8` / `0x89e738` / `0x89e988` / `0x89ed00` / `0x89e860` / `0x89e4e8` / `0x89e610` | 36 | confirmed (RTTI) |
+| `kexGeneratorComponent` | `0x8a89a0` | 20 | confirmed (RTTI) |
 
 ## Data
 
@@ -118,6 +131,7 @@ From `vendor/<build>/analysis/rtti.tsv`; see [classes.md](classes.md).
 | `g_world` (`kexWorldLocal`, static) | `.data` `0xb145a0` | Holds vtable `0x8a4fb0` in the file; regions `+0x68` (`0xb14608`), count `+0x74` (`0xb14614`), region sets `+0x50`, vertices `+0x38`, node tree `+0xd0` | candidate |
 | Game object list head | `.data` `0xbb7bf0` | `{next, prev}`; node at `obj+8`, `node[2]` = obj; walked by `0x245920`, `0x30fdd0`, `0x20e400` ([ai.md](ai.md#finding-them)) | candidate |
 | Class info `kexActor` / `kexPlatformComponent` | `.data` `0xb0b4b0` / `0xb14a40` | `{factory, id (run time), name, 0, parent}`; returned by vtable slot 0 (`0x220b60`, `0x30f360`) | candidate |
+| Class info `kexPickup` / `kexWeaponPickup` / `kexAmmoPickup` / `kexHealthPickup` / `kexLifeForcePickup` / `kexInventoryPickup` / `kexPuppet` | `.data` `0xb10090` / `0xb10060` / `0xb0ff70` / `0xb0ffa0` / `0xb0ff40` / `0xb0ffd0` / `0xb1ba90` | Name pointer at `+0x10`; subclasses' parent `+0x20` = `0xb10090`, its parent `kexActor` `0xb0b4b0` | candidate |
 | `SelectWeapon(kexPlayer *, int index)` | `0x3792e0` | Called by `weapon` `0x259210`, `weapnext` `0x2595a0`, fire handler `0x37a930`; checks count, MP/land/water flags; writes `+0x1b4` = index, `+0x1bc` = 10 | candidate |
 | `Player_CreateWeapons(kexPlayer *)` | `0x285290` | `pWeapon.cpp` asserts; entry `i` from weapon def `i`; parses `allowUnderwater`/`allowLand`/`allowMultiplayer` into weapon `+0x31a`, `slot` into `+0x334` | candidate |
 | Weapon slot lists | `.data` `0xb550e0` | 12 pointers to `int` lists ending in -1; read by `weaponslot` `0x259c2e` | candidate |
@@ -138,3 +152,5 @@ Record a layout as a table of offset, size, type, meaning and evidence per field
 | `kexActor` component slots | | `+0x170` array, `+0x17c` count; `+0x188` world .. `+0x1b0` platform, `+0x1b8` mode state ([ai.md](ai.md#finding-them)) | `0x2224b0` | candidate |
 | `CF_*` clip flags | u32 | [ai.md](ai.md#route-search) | Script enum `EnumClipFlags` values (`r9d` at each registration, `0x29d3f7`...) | candidate |
 | `kClipInfo` (trace result) | 0x88 | [ai.md](ai.md#line-of-sight-hitscan) | Script type `kClipInfo` (size `r8d` 0x88 at `0x2949de`), properties at `0x294b35`, `0x296da1`..`0x296f2d`; init in `0x329bd0` | confirmed (run 2026-12-07: bots see each other eye to chest with clip 0x10400, result 0 or 4, and walls hide them) |
+| `kexPickup` and subclasses | 0x278 (base) | [items.md](items.md#what-it-gives): `+0x220` sound, `+0x248` message, `+0x270` callout, subclass fields from `+0x278` | Def parsers above; save/load slots 4/5 (`0x279380`/`0x2793f0`) | candidate |
+| `kexGeneratorComponent` | | [items.md](items.md#respawning) | Property registrations `0x2ff2a0`..`0x2ff7b0` | candidate |

@@ -14,7 +14,7 @@ add_compile_definitions(UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
 
 add_library(turok2bot SHARED
   src/dll/main.c src/dll/log.c src/dll/build.c src/dll/hook.c
-  src/dll/engine.c src/dll/cmd.c src/dll/frame.c src/dll/bots.c src/dll/nav.c src/dll/lifts.c src/dll/fight.c)
+  src/dll/engine.c src/dll/cmd.c src/dll/frame.c src/dll/bots.c src/dll/nav.c src/dll/lifts.c src/dll/fight.c src/dll/items.c)
 target_link_libraries(turok2bot PRIVATE bcrypt)
 
 add_executable(turok2bot-launch src/launcher/launch.c)

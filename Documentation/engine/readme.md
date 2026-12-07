@@ -13,6 +13,7 @@ Reverse-engineered facts about `Turok2.exe`, one topic per file. Addresses and t
 | [input.md](input.md) | Per-player commands: actions, buttons, analog axes, where to inject |
 | [players.md](players.md) | Player table, `kexPlayer`/`kexPuppet` fields, local players joining, split-screen views |
 | [ai.md](ai.md) | Regions, the region pathfinder, how `kexEnemyAIComponent` follows a route |
+| [items.md](items.md) | Pickups: finding them, what they give, taking, generator respawn |
 
 Topic files still to come, as the [roadmap](../roadmap.md) reaches them: `network.md` (game modes, replication, lobbies).
 
