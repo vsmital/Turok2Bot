@@ -11,7 +11,7 @@ static void bot_cmd(void)
 	const char *sub = argc > 1 ? t2b_cmd_argv(1) : "";
 
 	if (!strcmp(sub, "version") || argc < 2) {
-		t2b_print("turok2bot: usage: bot add | bot status | bot route | bot args <...>");
+		t2b_print("turok2bot: usage: bot add | bot status | bot route | bot follow | bot roam | bot args <...>");
 		return;
 	}
 	if (!strcmp(sub, "add")) {
@@ -20,6 +20,11 @@ static void bot_cmd(void)
 	}
 	if (!strcmp(sub, "status")) {
 		t2b_bot_status();
+		return;
+	}
+	if (!strcmp(sub, "follow") || !strcmp(sub, "roam")) {
+		t2b_bots_follow(!strcmp(sub, "follow"));
+		t2b_print("turok2bot: bots %s", sub);
 		return;
 	}
 	if (!strcmp(sub, "route")) {

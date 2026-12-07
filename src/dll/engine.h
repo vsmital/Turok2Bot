@@ -61,6 +61,7 @@
 #define WORLD_FIND_REGION 10 /* vtable slot: region *(world, void *, const float pos[3]) */
 #define RVA_REGIONS 0xb14608u /* region *: base of the region array */
 #define REGION_SIZE 0x188
+#define RVA_REGION_COUNT 0xb14614u /* int */
 #define ACT_MOVEMENT 0x190 /* kMovementComponent *; +0xa0 clip flags */
 #define MOVE_CLIP 0xa0
 #define CF_CHARACTER 0x2a029009u
@@ -89,6 +90,7 @@ void t2b_bots_tic(int in_map, int level_tic);
 int t2b_bot_add(void);
 int t2b_bots_init(void);
 void t2b_bot_status(void);
+void t2b_bots_follow(int on);
 uint8_t *t2b_player(int id);
 
 /* nav.c */

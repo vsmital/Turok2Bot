@@ -28,13 +28,24 @@ static void *game_mode(void)
 }
 
 typedef struct {
+	float goal[3]; /* roam goal: a region centroid */
+	int have_goal;
+	unsigned goal_tic; /* tic the goal was picked */
 	float target[3]; /* next route point */
 	int have_target;
 	float last_pos[3]; /* for the stuck check */
-	unsigned stuck_since;
+	unsigned stuck; /* seconds without progress */
+	unsigned reached, dropped, stuck_secs; /* stats */
+	float travelled;
 } bot_nav_t;
 
 static bot_nav_t g_nav[MAX_PLAYERS];
+static int g_follow = -1; /* T2B_FOLLOW=1 or `bot follow`: chase the host instead of roaming */
+
+void t2b_bots_follow(int on)
+{
+	g_follow = on;
+}
 
 static float wrap_pi(float a)
 {
@@ -50,53 +61,132 @@ static float clampf(float v, float lim)
 	return v > lim ? lim : v < -lim ? -lim : v;
 }
 
-/* Follow the host: re-route every 15 tics, turn toward the next point, walk, jump when stuck. */
+static float dist2d(const float *a, const float *b)
+{
+	float dx = a[0] - b[0], dy = a[1] - b[1];
+
+	return sqrtf(dx * dx + dy * dy);
+}
+
+/* A random region's centroid. */
+static int random_goal(float out[3])
+{
+	uint8_t *regions = *(uint8_t **)T2B_VA(RVA_REGIONS);
+	int count = *(int *)T2B_VA(RVA_REGION_COUNT);
+	uint8_t *r;
+
+	if (!regions || count <= 0)
+		return 0;
+	r = regions + (size_t)(((unsigned)rand() << 15 | (unsigned)rand()) % (unsigned)count) * REGION_SIZE;
+	for (int k = 0; k < 3; k++) {
+		float *v0 = *(float **)(r + 0x28), *v1 = *(float **)(r + 0x30), *v2 = *(float **)(r + 0x38);
+
+		if (!v0 || !v1 || !v2)
+			return 0;
+		out[k] = (v0[k] + v1[k] + v2[k]) / 3.0f;
+	}
+	return 1;
+}
+
+static void drop_goal(int id, bot_nav_t *nv, const char *why)
+{
+	nv->dropped++;
+	nv->have_goal = 0;
+	nv->stuck = 0;
+	t2b_log("bot %d: goal (%.0f %.0f %.0f) dropped: %s", id, nv->goal[0], nv->goal[1], nv->goal[2], why);
+}
+
+/* Roam region centroids (or chase the host): re-route every 15 tics, turn toward the next
+ * point, walk through it; when stuck jump, then strafe, then give the goal up. */
 static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 {
 	bot_nav_t *nv = &g_nav[id];
 	uint8_t *host = *(uint8_t **)(t2b_player(0) + PL_PUPPET);
-	float *pos = (float *)(pup + ACT_ORIGIN), dx, dy, dist, turn;
+	float *pos = (float *)(pup + ACT_ORIGIN), dist, turn;
 	uint8_t *mc = *(uint8_t **)(pup + ACT_MOVEMENT);
+	uint32_t clip = mc ? *(uint32_t *)(mc + MOVE_CLIP) : CF_CHARACTER;
+	char v[8];
 
-	if (!host)
+	if (g_follow < 0)
+		g_follow = GetEnvironmentVariableA("T2B_FOLLOW", v, sizeof v) && v[0] == '1';
+	if (g_follow) {
+		if (!host)
+			return;
+		memcpy(nv->goal, host + ACT_ORIGIN, sizeof nv->goal);
+		nv->have_goal = 1;
+	} else if (!nv->have_goal) {
+		float next[3];
+		int from, to;
+
+		if (!random_goal(nv->goal) || t2b_nav_find(pup, nv->goal, clip, next, &from, &to) <= 0)
+			return; /* try another next tic */
+		nv->have_goal = 1;
+		nv->goal_tic = n;
+		nv->stuck = 0;
+		nv->have_target = 0;
+		t2b_log("bot %d: tic %u at (%.0f %.0f %.0f) region %d: goal (%.0f %.0f %.0f) region %d, %.0f away",
+		        id, n, pos[0], pos[1], pos[2], from, nv->goal[0], nv->goal[1], nv->goal[2], to,
+		        dist2d(pos, nv->goal));
+	}
+	if (dist2d(pos, nv->goal) < (g_follow ? 128.0f : 64.0f) && fabsf(pos[2] - nv->goal[2]) < 96.0f) {
+		if (!g_follow) {
+			nv->reached++;
+			nv->have_goal = 0;
+			t2b_log("bot %d: goal reached in %.1f s", id, (n - nv->goal_tic) / 60.0f);
+		}
 		return;
+	}
+	if (!g_follow && n - nv->goal_tic > 30 * 60) {
+		drop_goal(id, nv, "30 s");
+		return;
+	}
 	if (n % 15 == 0) {
 		int from, to;
 		float next[3];
-		uint32_t clip = mc ? *(uint32_t *)(mc + MOVE_CLIP) : CF_CHARACTER;
 
-		nv->have_target = t2b_nav_find(pup, (float *)(host + ACT_ORIGIN), clip, next, &from, &to) > 0;
+		nv->have_target = t2b_nav_find(pup, nv->goal, clip, next, &from, &to) > 0;
 		if (nv->have_target)
 			memcpy(nv->target, next, sizeof next);
-		if (n % 300 == 0)
-			t2b_log("bot %d: tic %u at (%.0f %.0f %.0f) region %d -> %d %s (%.0f %.0f %.0f)", id, n,
-			        pos[0], pos[1], pos[2], from, to, nv->have_target ? "next" : "no route", next[0],
-			        next[1], next[2]);
+		else if (!g_follow) {
+			drop_goal(id, nv, "no route");
+			return;
+		}
 	}
 	if (!nv->have_target)
 		return;
-	dx = ((float *)(host + ACT_ORIGIN))[0] - pos[0];
-	dy = ((float *)(host + ACT_ORIGIN))[1] - pos[1];
-	if (dx * dx + dy * dy < 128.0f * 128.0f)
-		return;
-	dx = nv->target[0] - pos[0];
-	dy = nv->target[1] - pos[1];
-	dist = sqrtf(dx * dx + dy * dy);
+	dist = dist2d(pos, nv->target);
 	/* The search moves on only once we are in the next region: walk through the point. */
-	turn = dist < 48.0f ? 0.0f : wrap_pi(atan2f(dx, dy) - *(float *)(pup + ACT_YAW));
+	turn = dist < 48.0f ? 0.0f : wrap_pi(atan2f(nv->target[0] - pos[0], nv->target[1] - pos[1]) -
+	                                     *(float *)(pup + ACT_YAW));
 	*(float *)(p + CMD_YAW) = clampf(turn, 0.15f);
 	*(float *)(p + CMD_FORWARD) = fabsf(turn) < 0.8f ? 1.0f : 0.2f;
 	if (n % 60 == 0) {
-		float mx = pos[0] - nv->last_pos[0], my = pos[1] - nv->last_pos[1];
+		float h = dist2d(pos, nv->last_pos), dz = pos[2] - nv->last_pos[2];
+		float moved = sqrtf(h * h + dz * dz); /* lifts move only in z */
 
-		nv->stuck_since = mx * mx + my * my < 32.0f * 32.0f ? nv->stuck_since + 1 : 0;
+		nv->travelled += moved < 2000.0f ? moved : 0.0f; /* not across a respawn */
+		nv->stuck = moved < 32.0f ? nv->stuck + 1 : 0;
+		nv->stuck_secs += nv->stuck ? 1 : 0;
 		memcpy(nv->last_pos, pos, sizeof nv->last_pos);
-		if (nv->stuck_since)
-			t2b_log("bot %d: stuck at (%.0f %.0f %.0f) for %u s", id, pos[0], pos[1], pos[2],
-			        nv->stuck_since);
+		if (nv->stuck)
+			t2b_log("bot %d: stuck at (%.0f %.0f %.0f) for %u s", id, pos[0], pos[1], pos[2], nv->stuck);
+		if (!g_follow && nv->stuck >= 6) {
+			drop_goal(id, nv, "stuck");
+			return;
+		}
 	}
-	if (nv->stuck_since && n % 60 < 4)
+	if (nv->stuck >= 2 && n % 60 < 4)
 		*(uint16_t *)(p + CMD_BUTTONS) |= BTN_JUMP;
+	if (nv->stuck >= 4)
+		*(float *)(p + CMD_SIDE) = (n / 60) & 1 ? 1.0f : -1.0f;
+}
+
+static void log_stats(int id, unsigned n)
+{
+	bot_nav_t *nv = &g_nav[id];
+
+	t2b_log("bot %d: %u s: goals reached %u dropped %u, stuck %u s, travelled %.0f", id, n / 60,
+	        nv->reached, nv->dropped, nv->stuck_secs, nv->travelled);
 }
 
 /* The world tic reads each player's command from its first 0x88 bytes. */
@@ -106,8 +196,17 @@ static void write_cmd(int id)
 	unsigned n = g_tics[id]++;
 
 	memset(p, 0, LOCAL_CMD_SIZE);
-	if (pup && *(int *)(p + PL_STATE) == 3)
-		steer(id, p, pup, n);
+	if (n % 3600 == 0)
+		log_stats(id, n);
+	if (!pup || *(int *)(p + PL_STATE) != 3)
+		return;
+	if (*(float *)(pup + ACT_HEALTH) <= 0.0f) {
+		/* Respawn takes a fresh press. */
+		*(uint16_t *)(p + CMD_BUTTONS) = (n % 20) < 5 ? BTN_ATTACK : 0;
+		g_nav[id].have_goal = g_nav[id].have_target = 0;
+		return;
+	}
+	steer(id, p, pup, n);
 }
 
 /* Runs after the engine copied the local commands into the players, before the world tic. */
@@ -130,6 +229,7 @@ static char is_local_id_hook(void *game, int id)
 
 int t2b_bots_init(void)
 {
+	srand(GetTickCount());
 	return t2b_hook_call(SITE_PRE_WORLD, RVA_PRE_WORLD, (void *)pre_world_hook,
 	                     (void **)&g_orig_pre_world) &&
 	       t2b_hook_vtable(RVA_VT_TUROKGAME, VT_TUROKGAME_IS_LOCAL_ID, (void *)is_local_id_hook,
