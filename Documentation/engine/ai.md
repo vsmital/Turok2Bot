@@ -237,6 +237,35 @@ A bot puppet (local lobby, Rok Match, N64 Endangered Species) followed the host 
 - A bot on that route ping-pongs at floor level between regions 15 and 16 (result point the other region's centroid each time) until it gives up.
 - Two searches in one tic, fresh pathfinder each, same puppet and goal: the first returned 1, the second 0. This contradicts the static reading (no shared state); open.
 - Refusing routes by floor rise alone refused nearly everything; blocking the first rise of a route a bot gave up on blocked steps it walks, and did not reduce stuck time. Both dropped.
-- N64 Endangered Species has no platform lifts: the object list (`0xbb7bf0`) held 572-585 objects and none had a platform slot (`+0x1b0`). Every object also passed the `kexActor` is-a test, so that test is unconfirmed.
+- N64 Endangered Species has no platform lifts: the object list (`0xbb7bf0`) held 572-585 objects and none had a platform slot (`+0x1b0`). Every object there also passed the `kexActor` is-a test; on other maps it separates them (PC City-5: 812 actors of 2127 objects).
 - Its one vertical rise, near (216 -1060) from z 0 to 306, is a ladder: regions 158/159 flags 0x8018 (Wall, Climb), set 0x42100018 (Ladder 0x2000000), and the climbing puppet's world component has `WCF_AT_CLIMBING_SURFACE` 0x200. A walking bot climbs it with no extra input.
 - Rule in use (`src/dll/nav.c`): a route whose floor rises more than 48 between floor regions across Wall regions is refused unless one of those walls is Climb (0x10) or Ladder (0x2000000). Over 5 minutes of roaming: 38 goals reached, 2 dropped, 9 refused, 2 s stuck, 84 000 travelled (without it: 23, 4, -, 32 s, 62 000).
+
+## Runs (2026-12-07, all MP maps)
+
+One bot roaming for 3 minutes per map (local lobby, Rok Match), rule above in use; logs in `out/runs/20261207-n5-maps/`.
+
+| Map | Reached | Dropped (30 s / no route / climbs a wall) | Refused | Stuck s | Travelled |
+|---|---|---|---|---|---|
+| N64 Experimentata | 31 | 1 (0/1/0) | 0 | 3 | 44 074 |
+| N64 Moonlit Mayhem | 23 | 3 (3/1/0) | 13 | 38 | 37 307 |
+| N64 Vulcan's Forge | 16 | 13 (1/0/13) | 10 | 17 | 47 580 |
+| N64 H2 Whoa! | 12 | 8 (4/1/4) | 20 | 45 | 33 111 |
+| N64 Escheria | 28 | 8 (1/1/7) | 25 | 4 | 62 061 |
+| N64 Mosh Crypt | 5 | 4 (5/0/0) | 31 | 6 | 69 368 |
+| N64 Crazy Eight | 17 | 4 (0/0/4) | 1 | 4 | 57 271 |
+| N64 Bullseye | 43 | 11 (1/4/8) | 36 | 16 | 42 984 |
+| PC City-4 | 16 | 7 (2/3/2) | 17 | 6 | 46 140 |
+| PC City-5 | 11 | 3 (2/1/0) | 1 | 5 | 51 394 |
+| PC Marshes-5 | 21 | 7 (1/3/4) | 21 | 17 | 46 055 |
+| PC Harbor-9 | 73 | 4 (0/5/0) | 0 | 1 | 7 543 |
+| Caverns | 70 | 2 (0/1/1) | 29 | 3 | 51 333 |
+| Lair of Oblivion | 11 | 2 (1/1/0) | 2 | 25 | 49 034 |
+
+(Drop reasons are counted over the whole log, so they can exceed the 180 s total.)
+
+- **Goals on walls.** The roam picked centroids of Wall regions too (Moonlit Mayhem region 161, flags 0x48, z 0/-614/-614). The route check compares floor regions only, so a route ending on a wall passed, and the bot pushed against it until the 30 s drop: every stuck spot on Moonlit Mayhem, H2 Whoa! and Vulcan's Forge had a Wall region as its next step. Goals are now never Wall regions; Moonlit Mayhem then gave 97 reached, 0 dropped, 7 refused, 3 s stuck, 47 237 travelled.
+- **Harbor-9: no route out of the spawn room.** All accepted goals were regions 1045..1087 around (-4700 7100 307); goals outside it returned no route, and the two at z 347 next to it too. The room's visible exit is a ladder. Open: why the search finds no route up it (clip flags, or the ladder's link).
+- **Mosh Crypt: thrown up and back.** On the way to goals near (-100 900 -305) the bot rose from z -252 to about 410 every 2 s for 30 s near (480 1540), above region 100 (flags 0x8040, set 0x40100040, floor z 311), and fell back each time. Something launches it there (a jump pad or a lift; no platform component on this map); the route runs through it and the bot never lands on the far side. Flag 0x8000 is unexplained.
+- **Lifts.** Only PC City-5 has a `kexPlatformComponent`: actor id 66 at (-1894 -3072 512), `collisionType` 2 (box), `vertDist` 0, `horizDist` 0, `flags` 0x4000000, `moveTime` 15, `returnDelayTime` 15, cycling 1 → 2 → 3 on its own with no rider. With no travel it is no lift a bot can ride. The other 13 maps have none.
+

@@ -80,6 +80,8 @@ static int random_goal(float out[3])
 	if (!regions || count <= 0)
 		return 0;
 	r = regions + (size_t)(((unsigned)rand() << 15 | (unsigned)rand()) % (unsigned)count) * REGION_SIZE;
+	if (*(uint16_t *)(r + 0x20) & REGION_WALL)
+		return 0; /* the route check compares floors only */
 	for (int k = 0; k < 3; k++) {
 		float *v0 = *(float **)(r + 0x28), *v1 = *(float **)(r + 0x30), *v2 = *(float **)(r + 0x38);
 
