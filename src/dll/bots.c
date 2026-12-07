@@ -1,5 +1,6 @@
 #include "engine.h"
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -35,7 +36,8 @@ typedef struct {
 	int have_target;
 	float last_pos[3]; /* for the stuck check */
 	unsigned stuck; /* seconds without progress */
-	unsigned reached, dropped, stuck_secs; /* stats */
+	unsigned no_route; /* searches in a row that found none */
+	unsigned reached, dropped, stuck_secs, refused; /* stats; refused: goals across a blocked step */
 	float travelled;
 } bot_nav_t;
 
@@ -88,6 +90,15 @@ static int random_goal(float out[3])
 	return 1;
 }
 
+/* T2B_GOAL="x y z": always this goal, to reproduce a route. */
+static int fixed_goal(float out[3])
+{
+	char v[64];
+
+	return GetEnvironmentVariableA("T2B_GOAL", v, sizeof v) &&
+	       sscanf_s(v, "%f %f %f", &out[0], &out[1], &out[2]) == 3;
+}
+
 static void drop_goal(int id, bot_nav_t *nv, const char *why)
 {
 	nv->dropped++;
@@ -118,12 +129,19 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 		float next[3];
 		int from, to;
 
-		if (!random_goal(nv->goal) || t2b_nav_find(pup, nv->goal, clip, next, &from, &to) <= 0)
+		if (!(fixed_goal(nv->goal) || random_goal(nv->goal)) ||
+		    t2b_nav_find(pup, nv->goal, clip, next, &from, &to) <= 0)
 			return; /* try another next tic */
+		if (t2b_nav_last_blocked()) {
+			nv->refused++;
+			return;
+		}
 		nv->have_goal = 1;
 		nv->goal_tic = n;
 		nv->stuck = 0;
-		nv->have_target = 0;
+		nv->have_target = 1; /* a second search in the same tic finds no route */
+		nv->no_route = 0;
+		memcpy(nv->target, next, sizeof next);
 		t2b_log("bot %d: tic %u at (%.0f %.0f %.0f) region %d: goal (%.0f %.0f %.0f) region %d, %.0f away",
 		        id, n, pos[0], pos[1], pos[2], from, nv->goal[0], nv->goal[1], nv->goal[2], to,
 		        dist2d(pos, nv->goal));
@@ -140,17 +158,30 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 		drop_goal(id, nv, "30 s");
 		return;
 	}
-	if (n % 15 == 0) {
+	if (n % 15 == 0 && n != nv->goal_tic) {
 		int from, to;
 		float next[3];
 
 		nv->have_target = t2b_nav_find(pup, nv->goal, clip, next, &from, &to) > 0;
 		if (nv->have_target)
 			memcpy(nv->target, next, sizeof next);
-		else if (!g_follow) {
+		if (nv->stuck >= 2 && n % 60 == 0) {
+			char a[160], b[160];
+
+			t2b_nav_describe(from, a, sizeof a);
+			t2b_nav_describe(nv->have_target ? t2b_nav_last_next() : -1, b, sizeof b);
+			t2b_log("bot %d: stuck in %s; next (%.0f %.0f %.0f) in %s", id, a, next[0], next[1], next[2], b);
+		}
+		if (nv->have_target && !g_follow && t2b_nav_last_blocked()) {
+			drop_goal(id, nv, "route crosses a blocked step");
+			return;
+		}
+		if (!nv->have_target && !g_follow && ++nv->no_route >= 2) {
 			drop_goal(id, nv, "no route");
 			return;
 		}
+		if (nv->have_target)
+			nv->no_route = 0;
 	}
 	if (!nv->have_target)
 		return;
@@ -171,7 +202,7 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 		if (nv->stuck)
 			t2b_log("bot %d: stuck at (%.0f %.0f %.0f) for %u s", id, pos[0], pos[1], pos[2], nv->stuck);
 		if (!g_follow && nv->stuck >= 6) {
-			drop_goal(id, nv, "stuck");
+				drop_goal(id, nv, "stuck");
 			return;
 		}
 	}
@@ -185,8 +216,8 @@ static void log_stats(int id, unsigned n)
 {
 	bot_nav_t *nv = &g_nav[id];
 
-	t2b_log("bot %d: %u s: goals reached %u dropped %u, stuck %u s, travelled %.0f", id, n / 60,
-	        nv->reached, nv->dropped, nv->stuck_secs, nv->travelled);
+	t2b_log("bot %d: %u s: goals reached %u dropped %u refused %u, stuck %u s, travelled %.0f", id,
+	        n / 60, nv->reached, nv->dropped, nv->refused, nv->stuck_secs, nv->travelled);
 }
 
 /* The world tic reads each player's command from its first 0x88 bytes. */

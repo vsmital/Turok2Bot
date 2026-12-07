@@ -57,6 +57,9 @@
 #define PF_SIZE 0x1af0
 #define PF_RESULT 0x1988 /* float[3]: next point along the route */
 #define PF_RESULT_REGION 0x1998
+#define PF_START_LINK 0x1960 /* link {region *, link *parent toward the goal, ...} */
+#define REGION_WALL 0x8
+#define MAX_STEP 48.0f /* largest floor rise between route regions a walker takes */
 #define RVA_WORLD 0xb145a0u /* kexWorldLocal g_world */
 #define WORLD_FIND_REGION 10 /* vtable slot: region *(world, void *, const float pos[3]) */
 #define RVA_REGIONS 0xb14608u /* region *: base of the region array */
@@ -97,3 +100,7 @@ uint8_t *t2b_player(int id);
 int t2b_nav_find(uint8_t *puppet, const float goal[3], uint32_t clip, float out[3], int *from, int *to);
 int t2b_nav_region(const float pos[3]);
 void t2b_nav_route_cmd(void);
+int t2b_nav_last_next(void);
+int t2b_nav_last_blocked(void);
+int t2b_nav_block_last(void);
+void t2b_nav_describe(int idx, char *buf, size_t n);

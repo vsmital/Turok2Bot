@@ -41,6 +41,12 @@ Build 22373491 ([binary.md](binary.md)). RVAs; add the module base at run time. 
 | `PathFinder_FindPath(pf, actor, const kVec3 *goal, region *goalRegion, uint clipFlags)` -> bool | `0x2f29b0` | Only caller `0x2efcbf` (`rcx = ai+0xe8`, `rdx = owner`, `r8 = &goal`, `r9 = region`, `[rsp+0x20] = flags`); asserts `m_cRegionMask.IsAllocated()` in `pathFinder.cpp`; result at `pf+0x1988`/`+0x1998` | confirmed (run 2026-12-07) |
 | `PathFinder_Expand(pf, 0, region)` | `0x2f20d0` | Called once by FindPath; asserts `m_pathFindStat.pNextLink < &m_pathFindStat.links[PATH_FIND_MAX_LINKS]`, `pRegion == m_pathFindStat.pTargetRegion` | candidate |
 | `Region_CanCross(state, wc, region, edge, const kVec3 *from, uint clipFlags)` | `0x21da70` | Called by Expand per neighbour; wraps `0x21a7d0`, which tests `CF_*` bits against region-set flags | candidate |
+| `Region_CrossEdge(state, region from, int edge, const kVec3 *pt)` -> region or 0 | `0x21a7d0` | Called by `0x21da70` and the collision code (`0x218214`, `0x21bf60`, `0x21ca19`, `0x2f2eb0`); returns 0 at `0x21b087`, the target at `0x21b153`; replaces the from region by `wc+0x68` at `0x21ac6e`; [ai.md](ai.md#crossing-test) | candidate |
+| `Region_FloorZ(region, const kVec3 *p)` | `0x20e9d0` | Solves plane `+0x100` at `p.xy`; vertex z mean when `nz` = 0 | candidate |
+| `Region_CeilZ(region, const kVec3 *p)` | `0x219e80` | Same on plane `+0x110` with vertex `w` | candidate |
+| `Region_BridgeAt(state, region, const kVec3 *p)` | `0x21a690` | Needs `CF_CHECKLINKEDBRIDGES`; scans the `+0x144` regions at `+0x138` for a Bridge (0x20) region containing `p` with the closest floor | candidate |
+| Script enum registration (`EnumClipFlags`, `EnumWorldComponentFlags`, `EnumEnemyAIGeneralFlags`, ...) | `0x294460` | `lea r8, name; mov r9d, value; lea rdx, enum; call [rax+0x100]` | candidate |
+| Puppet mode registration (`MODE_ClimbTick`, `MODE_JumpTick`, ...) | `0x37e2f0` | Mode name strings passed to `0x29460` | candidate |
 | `Region_ContainsXY(region, const kVec3 *)` | `0x20ea60` | Three edge-normal half-plane tests on `+0x50`, `+0x78`, `+0xa0` | candidate |
 | `World_FindRegion(world, region *exclude, const kVec3 *pos)` | `0x2ba4d0` | `kexWorldLocal` vtable `0x8a4fb0` slot 10; asserts `node != nullptr` in `world.cpp`; nearest-centroid fallback | confirmed (run 2026-12-07) |
 | `World_RejectVisible(world, region *a, region *b)` | `0x2ba910` | Slot 12; asserts `nSource`/`nDest < m_regions.Length()`; true without a reject table | candidate |
@@ -81,6 +87,7 @@ From `vendor/<build>/analysis/rtti.tsv`; see [classes.md](classes.md).
 | `kexTurokGame` vtable slot 4 | `.rdata` `0x89c818` | holds `0x247700` | confirmed (hooked) |
 | `user_svc` (local user/sign-in service pointer) | `0xb55000` | Vtable calls `+0x18` busy(slot), `+0x20` signed-in(slot), `+0x50` sign-in(slot), `+0x68` pump; set at run time | candidate |
 | `g_world` (`kexWorldLocal`, static) | `.data` `0xb145a0` | Holds vtable `0x8a4fb0` in the file; regions `+0x68` (`0xb14608`), count `+0x74` (`0xb14614`), region sets `+0x50`, vertices `+0x38`, node tree `+0xd0` | candidate |
+| Region flag names (editor table) | `.data` `0x9f3fb0` | 32-byte records `{u32 category, char *name, u32 bit, u32 word}`; word 1 = set `+0`, word 6 = set `+4` (category 0x1xx) / `+6` (0x2xx); [ai.md](ai.md#region-and-set-flags) | candidate |
 
 ## Structures
 
