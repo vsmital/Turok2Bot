@@ -9,11 +9,13 @@ typedef void (*pf_fn)(void *);
 typedef char (*pf_find_fn)(void *, void *, const float *, void *, uint32_t);
 typedef void *(*find_region_fn)(void *, void *, const float *);
 
+/* The engine takes the floor closest below the point; a point resting on a floor can round to just under it. */
 static void *find_region(const float pos[3])
 {
 	void *world = T2B_VA(RVA_WORLD);
+	float p[3] = {pos[0], pos[1], pos[2] + 8.0f};
 
-	return ((find_region_fn)VSLOT(world, WORLD_FIND_REGION * 8))(world, NULL, pos);
+	return ((find_region_fn)VSLOT(world, WORLD_FIND_REGION * 8))(world, NULL, p);
 }
 
 static int region_index(const void *r)
@@ -399,12 +401,24 @@ static int heap_pop(int *n)
 
 static int g_safe_dirty = 1, g_scan_pending;
 
+#define BLOCK_MAX 64
+static int g_block[BLOCK_MAX][2], g_blocks; /* crossings a bot was turned back from, either way */
+
+static int edge_blocked(int a, int b)
+{
+	for (int i = 0; i < g_blocks; i++)
+		if ((g_block[i][0] == a && g_block[i][1] == b) || (g_block[i][0] == b && g_block[i][1] == a))
+			return 1;
+	return 0;
+}
+
 static void tele_check_level(void)
 {
 	if (g_tele_level != *(void **)T2B_VA(RVA_REGIONS)) {
 		memset(g_is_tele, 0, sizeof g_is_tele);
 		memset(g_deadly, 0, sizeof g_deadly);
 		g_teles = 0;
+		g_blocks = 0;
 		g_tele_level = *(void **)T2B_VA(RVA_REGIONS);
 		g_safe_dirty = 1;
 		g_scan_pending = 1;
@@ -597,12 +611,18 @@ void t2b_nav_deadly(int idx)
 		g_deadly[idx] = 1, g_safe_dirty = 1;
 }
 
+void t2b_nav_block(int a, int b)
+{
+	tele_check_level();
+	if (g_blocks < BLOCK_MAX && !edge_blocked(a, b))
+		g_block[g_blocks][0] = a, g_block[g_blocks][1] = b, g_blocks++;
+}
+
 int t2b_nav_safe(int idx)
 {
 	return idx >= 0 && idx < PLAN_MAX && g_safe[idx];
 }
 
-/* The point a teleporter in region idx fired at, if it is one. */
 static int contains_xy(const uint8_t *r, float x, float y)
 {
 	int pos = 0, neg = 0;
@@ -651,6 +671,50 @@ int t2b_nav_safe_step(int from, const float pos[3], float x, float y)
 	return 0;
 }
 
+/* The point of the edge from region a into neighbour b nearest to `from`, kept 24 units off the edge's ends. */
+int t2b_nav_portal(int a, int b, const float from[3], float out[3])
+{
+	int count = *(int *)T2B_VA(RVA_REGION_COUNT);
+	uint8_t *ra, *rb;
+
+	if (a < 0 || b < 0 || a >= count || b >= count)
+		return 0;
+	ra = region_at(a), rb = region_at(b);
+	for (int e = 0; e < 3; e++) {
+		const float *p, *q;
+		float dx, dy, len, t, m;
+
+		if (*(uint8_t **)(ra + 0xb8 + 8 * e) != rb)
+			continue;
+		p = vert(ra, (e + 2) % 3), q = vert(ra, e);
+		dx = q[0] - p[0], dy = q[1] - p[1], len = sqrtf(dx * dx + dy * dy);
+		if (len < 1.0f)
+			return 0;
+		m = len > 48.0f ? 24.0f / len : 0.5f;
+		t = ((from[0] - p[0]) * dx + (from[1] - p[1]) * dy) / (len * len);
+		t = t < m ? m : t > 1.0f - m ? 1.0f - m : t;
+		out[0] = p[0] + t * dx, out[1] = p[1] + t * dy;
+		out[2] = p[2] + t * (q[2] - p[2]);
+		return 1;
+	}
+	return 0;
+}
+
+/* Whether the floor under (x, y) lies more than a step below z. */
+int t2b_nav_drop(float x, float y, float z)
+{
+	float q[3] = {x, y, z};
+	uint8_t *r = find_region(q);
+
+	return !r || floor_at(r, x, y) < z - MAX_STEP;
+}
+
+int t2b_nav_contains(int idx, float x, float y)
+{
+	return idx >= 0 && idx < *(int *)T2B_VA(RVA_REGION_COUNT) && contains_xy(region_at(idx), x, y);
+}
+
+/* The point a teleporter in region idx fired at, if it is one. */
 int t2b_nav_tele_point(int idx, float out[3])
 {
 	tele_check_level();
@@ -755,7 +819,7 @@ int t2b_nav_plan(int from, int to, int *path, int max)
 				} else {
 					b = *(uint8_t **)(a + 0xb8 + 8 * e);
 					nb = region_index(b);
-					if (!b || nb < 0 || nb >= count || g_deadly[nb] || !(kind = can_step(a, e, b)))
+					if (!b || nb < 0 || nb >= count || g_deadly[nb] || edge_blocked(r, nb) || !(kind = can_step(a, e, b)))
 						continue;
 				}
 				if (g_closed[nb] == g_gen || (g_safe[r] && !g_safe[nb]))
@@ -820,6 +884,17 @@ int t2b_nav_puppet_region(uint8_t *puppet)
 }
 
 /* Logs every edge out of the area reachable from `from` and why the planner refuses it. */
+void t2b_nav_dump(int r)
+{
+	uint8_t *ra = r >= 0 ? region_at(r) : NULL;
+
+	if (!ra)
+		return;
+	t2b_log("  region %d: v (%.0f %.0f %.0f) (%.0f %.0f %.0f) (%.0f %.0f %.0f) links %d %d %d", r, vert(ra, 0)[0], vert(ra, 0)[1],
+	        vert(ra, 0)[2], vert(ra, 1)[0], vert(ra, 1)[1], vert(ra, 1)[2], vert(ra, 2)[0], vert(ra, 2)[1], vert(ra, 2)[2],
+	        region_index(*(uint8_t **)(ra + 0xb8)), region_index(*(uint8_t **)(ra + 0xc0)), region_index(*(uint8_t **)(ra + 0xc8)));
+}
+
 void t2b_nav_explain(int from)
 {
 	int count = *(int *)T2B_VA(RVA_REGION_COUNT), logged = 0;

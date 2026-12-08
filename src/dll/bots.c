@@ -70,6 +70,9 @@ typedef struct {
 	unsigned goal_tic; /* tic the goal was picked */
 	unsigned prog_goal_tic, prog_tic; /* goal the progress check tracks, tic of its last gain */
 	int best_left; /* fewest route regions left to that goal */
+	float tic_pos[3]; /* position a tic ago */
+	unsigned ledge_goal_tic, ledge_hold; /* the ledge guard held the bot on this goal, and until this tic */
+	int ledge_step; /* at this route step */
 	float last_pos[3]; /* for the stuck check */
 	unsigned stuck; /* seconds without progress */
 	unsigned reached, dropped, stuck_secs, refused, deaths, chases, items, detours; /* stats; refused: goals with no route */
@@ -140,6 +143,50 @@ static int random_goal(float out[3])
 	return 1;
 }
 
+/* T2B_TRACE=1: log each route and the bot's progress along it twice a second. */
+static int trace(void)
+{
+	static int t;
+
+	if (!t) {
+		char v[4];
+
+		t = GetEnvironmentVariableA("T2B_TRACE", v, sizeof v) && v[0] == '1' ? 1 : -1;
+	}
+	return t > 0;
+}
+
+/* T2B_TRACE_AT="r1 r2 ...": log every tic spent in these regions. */
+static int trace_tic(int region)
+{
+	static int list[16], count = -1;
+
+	if (count < 0) {
+		char v[128], *q = v, *e;
+
+		count = 0;
+		if (GetEnvironmentVariableA("T2B_TRACE_AT", v, sizeof v))
+			for (long r; count < 16 && (r = strtol(q, &e, 10), e != q); q = e)
+				list[count++] = (int)r;
+	}
+	for (int i = 0; i < count; i++)
+		if (list[i] == region)
+			return 1;
+	return 0;
+}
+
+static void trace_route(int id, const bot_nav_t *nv)
+{
+	char line[512];
+	int len = 0;
+
+	for (int k = 0; k < nv->path_len && len < (int)sizeof line - 16; k++)
+		len += sprintf_s(line + len, sizeof line - len, " %d", nv->path[k]);
+	t2b_log("bot %d: route%s", id, line);
+	for (int k = 0; k < nv->path_len && k < 12; k++)
+		t2b_nav_dump(nv->path[k]);
+}
+
 /* T2B_GOAL="x y z": always this goal, to reproduce a route. */
 /* T2B_GOAL="x y z[;x y z...]": the points in turn, one per goal. */
 static int fixed_goal(unsigned k, float out[3])
@@ -162,6 +209,12 @@ static void drop_goal(int id, bot_nav_t *nv, const char *why)
 		memcpy(nv->skip, nv->goal, sizeof nv->skip);
 		nv->skip_tic = g_tics[id];
 	}
+	/* Given up where the ledge guard held the bot: that crossing is blocked by something unmapped. */
+	if (nv->ledge_goal_tic == nv->goal_tic && nv->ledge_hold && nv->ledge_step == nv->path_pos && nv->path_pos + 1 < nv->path_len) {
+		t2b_log("bot %d: blocked crossing region %d to %d", id, nv->path[nv->path_pos], nv->path[nv->path_pos + 1]);
+		t2b_nav_block(nv->path[nv->path_pos], nv->path[nv->path_pos + 1]);
+	}
+	nv->ledge_hold = 0;
 	nv->dropped++;
 	nv->have_goal = 0;
 	nv->stuck = 0;
@@ -264,8 +317,37 @@ static void climb(int id, bot_nav_t *nv, uint8_t *p, uint8_t *pup, unsigned n)
 		t2b_log("bot %d: at climb wall %d: off %.0f side %.0f yaw off %.2f, mode %u", id, nv->path[k - 1], off, side, turn, mode);
 }
 
-/* Roam region centroids (or chase the host) along a planned region path: turn toward the next
- * region's centroid, walk through it; when stuck jump, then strafe, then give the goal up. */
+/* Something unmapped (a prop) can push a walker sideways off a ledge: stop short of a drop that is not on the
+ * route, and hold still a moment so pushing on does not edge the bot over. */
+static void ledge_guard(bot_nav_t *nv, uint8_t *p, uint8_t *pup, int cur, unsigned n)
+{
+	float *pos = (float *)(pup + ACT_ORIGIN), mx = pos[0] - nv->tic_pos[0], my = pos[1] - nv->tic_pos[1];
+	float sp = sqrtf(mx * mx + my * my), yaw = *(float *)(pup + ACT_YAW), ax, ay;
+	int on_route = 0, hold = n < nv->ledge_hold;
+
+	memcpy(nv->tic_pos, pos, sizeof nv->tic_pos);
+	if (sp > 50.0f || *(uint16_t *)(pup + PUP_MODE) != 0 || t2b_nav_steep(cur))
+		return;
+	if (sp >= 0.2f) {
+		ax = pos[0] + mx / sp * 24.0f, ay = pos[1] + my / sp * 24.0f;
+		for (int k = nv->path_pos; k < nv->path_len && k <= nv->path_pos + 2; k++)
+			on_route |= t2b_nav_contains(nv->path[k], ax, ay);
+		if (!on_route && t2b_nav_drop(ax, ay, pos[2])) {
+			hold = 1;
+			nv->ledge_hold = n + 30;
+			nv->ledge_goal_tic = nv->goal_tic;
+			nv->ledge_step = nv->path_pos;
+		}
+	}
+	if (!hold)
+		return;
+	/* Brake against the motion. Forward is (sin yaw, cos yaw), right (cos yaw, -sin yaw). */
+	*(float *)(p + CMD_FORWARD) = sp >= 0.2f ? -(mx * sinf(yaw) + my * cosf(yaw)) / sp : 0.0f;
+	*(float *)(p + CMD_SIDE) = sp >= 0.2f ? -(mx * cosf(yaw) - my * sinf(yaw)) / sp : 0.0f;
+}
+
+/* Roam region centroids (or chase the host) along a planned region path: turn toward the edge into the
+ * next region, walk through it; when stuck jump, then strafe, then give the goal up. */
 static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 {
 	bot_nav_t *nv = &g_nav[id];
@@ -360,6 +442,8 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 		t2b_log("bot %d: tic %u at (%.0f %.0f %.0f) region %d: goal (%.0f %.0f %.0f) region %d, %.0f away, %d regions",
 		        id, n, pos[0], pos[1], pos[2], cur, nv->goal[0], nv->goal[1], nv->goal[2],
 		        nv->path[nv->path_len - 1], dist2d(pos, nv->goal), nv->path_len);
+		if (trace())
+			trace_route(id, nv);
 	}
 	/* A roaming bot turns aside for a pickup it now needs badly (hurt: health). */
 	if (!g_follow && nv->have_goal && !nv->item_goal && n % 120 == 60 && t2b_skill(id)->detours &&
@@ -445,8 +529,15 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 
 		while (k + 1 < nv->path_len && k < nv->path_pos + 6 && t2b_nav_steep(nv->path[k]) && !t2b_nav_climb_wall(nv->path[k], c, wn))
 			k++;
-		if (!t2b_nav_tele_point(nv->path[k], target))
+		/* Into a floor neighbour: aim at the edge between, since a thin region's centroid can lie off the way in. */
+		if (!t2b_nav_tele_point(nv->path[k], target) &&
+		    (k != nv->path_pos + 1 || t2b_nav_steep(nv->path[k]) || !t2b_nav_portal(nv->path[k - 1], nv->path[k], pos, target)))
 			t2b_nav_centroid(nv->path[k], target);
+		/* Close to that point without having crossed: aim one step on along a level route, never orbit it. */
+		if (dist2d(pos, target) < 48.0f && k + 1 < nv->path_len && !t2b_nav_steep(nv->path[k]) &&
+		       !t2b_nav_steep(nv->path[k + 1]) && !t2b_nav_tele_point(nv->path[k + 1], c) &&
+		       t2b_nav_portal(nv->path[k], nv->path[k + 1], pos, c) && fabsf(c[2] - pos[2]) <= MAX_STEP)
+			memcpy(target, c, sizeof target);
 	} else {
 		memcpy(target, nv->goal, sizeof target);
 	}
@@ -457,6 +548,12 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 		if (!nv->jump_tics && t2b_nav_jump_edge(nv->path[nv->path_pos], nv->path[nv->path_pos + 1], edge) &&
 		    dist2d(pos, edge) < 48.0f)
 			nv->jump_tics = 16;
+	}
+	if (trace() && n % 30 == 0) {
+		t2b_log("bot %d: trace (%.0f %.0f %.0f) region %d step %d of %d next %d target (%.0f %.0f %.0f)", id, pos[0], pos[1], pos[2],
+		        cur, nv->path_pos, nv->path_len, nv->path_pos + 1 < nv->path_len ? nv->path[nv->path_pos + 1] : -1, target[0],
+		        target[1], target[2]);
+		t2b_nav_dump(cur);
 	}
 	swim(id, nv, p, pup, target, n);
 	if (nv->jump_tics && --nv->jump_tics)
@@ -510,6 +607,11 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 		*(uint16_t *)(p + CMD_BUTTONS) |= BTN_JUMP;
 	if (nv->stuck >= 4)
 		*(float *)(p + CMD_SIDE) = (n / 60) & 1 ? 1.0f : -1.0f;
+	ledge_guard(nv, p, pup, cur, n);
+	if (trace_tic(cur))
+		t2b_log("bot %d: tic %u (%.1f %.1f %.1f) region %d yaw %.3f cmd yaw %.3f fwd %.2f side %.2f buttons %x mode %u", id, n, pos[0], pos[1],
+		        pos[2], cur, *(float *)(pup + ACT_YAW), *(float *)(p + CMD_YAW), *(float *)(p + CMD_FORWARD), *(float *)(p + CMD_SIDE),
+		        *(uint16_t *)(p + CMD_BUTTONS), *(uint16_t *)(pup + PUP_MODE));
 }
 
 static void log_stats(int id, unsigned n)
