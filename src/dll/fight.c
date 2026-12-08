@@ -125,6 +125,29 @@ static int pick_enemy(int id, uint8_t *pup, int current, float fov)
 	return best;
 }
 
+/* Where the nearest living enemy is, seen or not. */
+int t2b_fight_hunt(int id, float out[3])
+{
+	uint8_t *pup = alive_puppet(id);
+	float bd = 1e30f, *o;
+	int found = 0;
+
+	if (!pup)
+		return 0;
+	o = (float *)(pup + ACT_ORIGIN);
+	for (int k = 0; k < MAX_PLAYERS; k++) {
+		uint8_t *e = k == id || t2b_teammates(id, k) ? NULL : alive_puppet(k);
+		float d;
+
+		if (e && (d = dist3(o, (float *)(e + ACT_ORIGIN))) < bd) {
+			bd = d;
+			memcpy(out, e + ACT_ORIGIN, 12);
+			found = 1;
+		}
+	}
+	return found;
+}
+
 static float frand(void)
 {
 	return (float)rand() / RAND_MAX * 2.0f - 1.0f;

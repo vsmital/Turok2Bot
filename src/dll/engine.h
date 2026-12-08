@@ -70,6 +70,8 @@
 #define RVA_VT_GAMEMODE_SP 0x8acd40u
 #define GM_PLAYER_JOINED 20 /* kexGameMode vfunc (gm, id): what a remote joiner gets */
 #define GM_IS_TEAM_GAME 36 /* kexGameMode vfunc bool (gm): TDM only */
+#define RVA_VT_GAMEMODE_LMS 0x8ab9f0u
+#define GM_LMS_ROUND 0x48 /* u8: a round is in progress */
 
 /* Multiplayer lobby (Documentation/engine/players.md#split-screen-players-in-network-games) */
 #define RVA_MULTI_MANAGER 0xc65b08u /* kexMultiplayerManager * */
@@ -164,6 +166,7 @@ uint8_t *t2b_player(int id);
 int t2b_fight(int id, uint8_t *p, uint8_t *pup, unsigned n);
 void t2b_fight_reset(int id);
 int t2b_teammates(int a, int b);
+int t2b_fight_hunt(int id, float out[3]);
 int t2b_fight_recent(int id, unsigned n);
 int t2b_fight_lost(int id, float out[3]);
 void t2b_fight_weapon(int id, uint8_t *p, unsigned n);

@@ -48,6 +48,7 @@ typedef struct {
 	unsigned stuck; /* seconds without progress */
 	unsigned reached, dropped, stuck_secs, refused, deaths, chases, items, detours; /* stats; refused: goals with no route */
 	int item_goal; /* the goal is a pickup */
+	int hunt; /* the goal is where the nearest living enemy was */
 	float skip[3]; /* a pickup with no route, avoided for 10 s */
 	unsigned skip_tic;
 	float travelled;
@@ -173,6 +174,7 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 			nv->goal_tic = n;
 			nv->stuck = 0;
 			nv->item_goal = 0;
+			nv->hunt = 0;
 			nv->chases++;
 		}
 	}
@@ -188,11 +190,13 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 		return;
 	} else if (!nv->have_goal) {
 		float worth = 0.0f;
-		int item = 0;
+		int item = 0, hunt = 0;
 
 		if (!fixed_goal(nv->goal)) {
 			item = t2b_item_goal(id, nv->skip_tic && n - nv->skip_tic < 600 ? nv->skip : NULL, nv->goal, &worth);
-			if (!item && !random_goal(nv->goal))
+			/* No pickups lie in the level (Last Turok Standing): go after the nearest living enemy. */
+			hunt = !item && !t2b_item_count() && t2b_fight_hunt(id, nv->goal);
+			if (!item && !hunt && !random_goal(nv->goal))
 				return; /* try another next tic */
 		}
 		if (!replan(nv, cur)) {
@@ -204,6 +208,7 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 			return;
 		}
 		nv->item_goal = item;
+		nv->hunt = hunt;
 		if (item)
 			t2b_log("bot %d: item worth %.0f at (%.0f %.0f %.0f)", id, worth, nv->goal[0], nv->goal[1], nv->goal[2]);
 		nv->have_goal = 1;
@@ -230,6 +235,20 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 			} else {
 				memcpy(nv->skip, item, sizeof nv->skip);
 				nv->skip_tic = n;
+				memcpy(nv->goal, old, sizeof old);
+				replan(nv, cur);
+			}
+		}
+	}
+	if (!g_follow && nv->have_goal && nv->hunt && n % 60 == 0) {
+		float to[3], old[3];
+
+		if (t2b_fight_hunt(id, to) && dist2d(to, nv->goal) > 256.0f) {
+			memcpy(old, nv->goal, sizeof old);
+			memcpy(nv->goal, to, sizeof to);
+			if (replan(nv, cur))
+				nv->goal_tic = n;
+			else {
 				memcpy(nv->goal, old, sizeof old);
 				replan(nv, cur);
 			}
@@ -544,8 +563,21 @@ void t2b_bots_tic(int in_map, int level_tic)
 
 	if (g_auto < 0)
 		g_auto = GetEnvironmentVariableA("T2B_BOTS", v, sizeof v) ? atoi(v) : t2b_config_int("bots", "count", 0);
+	static int round = -1;
+	void *gm;
+
 	if (in_map && level_tic >= 240 && level_tic <= 1800 && level_tic % 300 == 240)
 		t2b_lifts_log();
+	if (in_map && (gm = game_mode()) && *(uintptr_t *)gm == (uintptr_t)T2B_VA(RVA_VT_GAMEMODE_LMS) &&
+	    *((uint8_t *)gm + GM_LMS_ROUND) != round) {
+		round = *((uint8_t *)gm + GM_LMS_ROUND);
+		/* A new round moves every living player to a spawn point: no teleporter, no old goal. */
+		for (int id = 0; id < MAX_PLAYERS; id++) {
+			g_nav[id].prev_region = -1;
+			g_nav[id].have_goal = 0;
+		}
+		t2b_log("last turok standing: round %s at level tic %d", round ? "started" : "over", level_tic);
+	}
 	if (!in_map || g_added >= g_auto || level_tic < 300 || level_tic % 60)
 		return;
 	t2b_bot_add();

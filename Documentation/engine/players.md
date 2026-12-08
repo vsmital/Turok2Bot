@@ -149,8 +149,29 @@ Consequence: a host's mid-match `addlocalplayer` in a LAN game creates a host lo
 
 For a bot on a chosen team (host): after `gameMode->vfunc[20](gm, id)` (which assigns the smaller team and spawns), call `gameMode->vfunc[37](gm, id, team)`; with `sv_forcebalanceteams` 1 it refuses an unbalancing move. Writing `+0x190` alone leaves the colour stale until the next respawn, tells no client, and the next `Respawn` overrides it when teams are unbalanced (or if it is not 0/1). Setting it before `vfunc[20]` is useless: join resets it to -1.
 
+## Last Man Standing
+
+`kexGameModeLMS` (Last Turok Standing, `sv_gamemode` 4: cvar help string `0x89b000`; name `$mp_lts`) vtable `0x8ab9f0`. Against DM it overrides every slot except 2-5, 8, 10, 15, 16, 18, 19, 23, 24, 28, 33, 34, 36-39. Main ones: 9 tick `0x3319c0`, 11 start `0x331d50`, 12 reset `0x331910`, 14 `FindPlayerStart` `0x331dc0`, 17 `OnKill` `0x3329b0`, 20 join `0x332da0`, 21 `PlayerBeginLevel` `0x332b80`, 22 level end `0x332f20`, 25 spectate `0x332fa0`, 26 unspectate `0x333210`, 27 respawn on press `0x333780`, 29/30 `0x331650` (returns `gm+0x49 || gm+0x4a`), 32 start intermission `0x332620(gm, seconds)` (DM no-op), 35 `Respawn(gm, id, spot)` `0x3333b0`. All `candidate` (Ghidra reads, no run).
+
+| Fact | Evidence | Status |
+|---|---|---|
+| No lives: one life per round. Nothing reads `infinitelives` or any lives count; the only per-player LMS counter is round wins `kexPlayer+0x398` | `0x331ff0` increments `+0x398`; slots 20/21/22 zero `+0x390..+0x39b` | candidate |
+| Round state in `gm`: `+0x48` round in progress, `+0x49` match over, `+0x4a` intermission, `+0x4c` countdown (tics, 60/s), `+0x68` `bool[16]` "plays next round" per id (0 = voluntary spectator). Reset (slot 12) clears all, `+0x4c` = 900 | Ghidra `0x331910`, `0x3319c0; run 2026-12-08 (3 bots, N64 Endangered Species): rounds started and ended as `+0x48` flipped, every 24-46 s, 15 s apart | confirmed |
+| Round-win limit `gm+0x20` = `sv_pointlimit` (cvar `.data` `0xba3750`, default `"3"`, lobby `$mp_lobby_pointlimit`; the scoreboard shows it for mode 4). Copied by `NewMultiplayerGame` -> `0x2685b0` into `.data` `0xb0fe78`, then by slot 11. No time limit: the LMS tick never advances `gm+0x18` | `0x24d92f`, `0x2685cf`, `0x331d54`; `0x261da3` | candidate |
+| Warmup (`+0x48`, `+0x4a`, `+0x49` all 0): free respawn on press (slot 27 -> `Respawn`). While fewer than 2 players are in state 3, `+0x4c` stays 900; else it counts down, then `+0x48` = 1, `0x332820` respawns every state-3 player, `$mp_new_round` | Ghidra `0x3319c0`, `0x332820` | candidate |
+| Round end `0x331ff0` (after each kill and each tic in a round): alive = state 3 and puppet `+0x230 & 4` clear. 0 alive: draw; 1 alive: its `+0x398` += 1, and `>= gm+0x20` sets `+0x49`. Then `0x332100`: `+0x4a` = 1, `+0x4c` = 300 tics (600 on match over), `$mp_player_winround` / `$mp_player_victory` / `$mp_draw_game` | Ghidra | candidate |
+| Intermission ends: `+0x48` = `+0x4a` = 0, `0x332660` brings back every present state-2 player with `+0x68[id]` set (slot 26: state 3, `Respawn`, puppet un-spectated), `$mp_beginning_nextround`; then warmup again. Match over: after the countdown `game` slot 67 `NewMultiplayerGame(1)`, as DM does | Ghidra `0x3319c0`, `0x332660`, `0x333210` | candidate |
+| Death in a round: `OnKill` only scores (victim `+0x394` += 1, killer `+0x390` += 1, suicide `-1`). The dead player stays in state 3 with puppet `+0x230 & 4`; its fresh attack press after the respawn delay (slot 27, same test as DM) with `+0x48` set calls slot 25: state 2, `0x3791d0` (health 0, puppet `+0x230 |= 0xc`, collision off), `0x389700(puppet, 1)` (puppet `+0x230 |= 0x80000`, spectator), `+0x68[id]` = 1 (plays next round). Outside a round the press respawns | Ghidra `0x3329b0`, `0x333780`, `0x332fa0`, `0x389700` | candidate |
+| Eliminated (state 2): slot 27 requires state 3, so presses do nothing for the game mode; the puppet stays (hidden, health 0, `0x80000`) until slot 26 | Ghidra `0x333780`, `0x3791d0` | candidate |
+| Join (slot 20 `0x332da0`), host/offline: `0x335310` (state 3, team -1, scores 0) and `Respawn`; if `+0x48` (round in progress): state 2, `0x3791d0`, `0x389700(puppet, 1)`, i.e. spectator until the next round. Always `+0x68[id]` = 1 (message `0x26c080(id, 1)` to the player). No join-lock time otherwise | Ghidra | candidate |
+| `PlayerBeginLevel` (slot 21): present players state 3 and respawned, except those with `+0x3a1` (set by level end, slot 22, for state 2 with `+0x68[id]` 0: voluntary spectators), which stay state 2 | Ghidra `0x332b80`, `0x332f20` | candidate |
+| `Respawn` `0x3333b0`: state 3, spot farthest from living state-3 players, LMS loadout (12 weapons from `.rdata` `0x8ab9d8`, skipped with puppet `+0x230 & 0x100000`), health 250 (`0x437a0000`) in puppet `+0x70` and `kexPlayer+0x1dc` | Ghidra | candidate |
+
+For bots (host): a bot added in warmup plays at once; one added during a round (`+0x48` set) is a spectator until the next round, then the engine revives it. The round starts only 15 s after at least 2 players are in state 3. Pressing attack while dead is harmless in a round (eliminates, which the engine would treat the same at round end) and needed in warmup. Runtime reads: round active `gm+0x48`; eliminated = `state == 2` (or state 3 with puppet `+0x230 & 4`, dead and not yet pressed); plays next round `gm+0x68[id]`; round wins `kexPlayer+0x398` against `gm+0x20`; `gm` = `*0xbb7c18`, mode byte `.data` `0xbb7c09` == 4.
+
 ## Open
 
+- LMS: whether a spectator's attack press does anything outside the game mode (spectator camera cycling); what slots 29/30 gate.
 - Whether every damage path goes through `0x23a090` (hitscan, melee, explosions); a teammate hit by a path that bypasses it would take damage.
 - What `ChangeTeam`'s refusal message does when sent to a host-local bot's lobby entry.
 - Whether a puppet whose `kexPlayer` is absent on a client is drawn there from the snapshot; whether `0x274130` skips NetObjs of puppets in state 0.
@@ -203,6 +224,16 @@ For a bot on a chosen team (host): after `gameMode->vfunc[20](gm, id)` (which as
 | team message `0x23` builder `(id, team)` / client handler | `0x26bb30` / `0x2713b0` | Ghidra | candidate |
 | damage with team filter | `0x23a090` | `IsTeamGame` + `+0x190` compare | candidate |
 | `sv_forcebalanceteams` cvar | `.data` `0xbd1620` | registration `0x1cf50`, default `"1"` | candidate |
+| `kexGameModeLMS` vtable | `0x8ab9f0` | RTTI | candidate |
+| LMS tick (slot 9) / round-end check / round result | `0x3319c0` / `0x331ff0` / `0x332100` | `$mp_new_round`, `$mp_player_winround` | candidate |
+| LMS round start / next-round revive | `0x332820` / `0x332660` | Ghidra | candidate |
+| LMS join (20) / `PlayerBeginLevel` (21) / level end (22) | `0x332da0` / `0x332b80` / `0x332f20` | vtable slots | candidate |
+| LMS spectate (25) / unspectate (26) / respawn on press (27) | `0x332fa0` / `0x333210` / `0x333780` | vtable slots | candidate |
+| LMS `Respawn` (35), health 250 | `0x3333b0` | `0x437a0000` | candidate |
+| remove puppet from play `(kexPlayer*)` | `0x3791d0` | health 0, `+0x230 \|= 0xc` | candidate |
+| set puppet spectating `(puppet, bool)` | `0x389700` | `+0x230` bit `0x80000` | candidate |
+| `sv_pointlimit` cvar | `.data` `0xba3750` | registration `0x12010`, default `"3"` | candidate |
+| game mode byte (`sv_gamemode`) | `.data` `0xbb7c09` (`game+0x14129`) | `0x24db07` | candidate |
 | `SetViewport(kexPlayer*)` | `0x37aec0` | `r_verticalsplitscreen` | candidate |
 | `kexPlayLoop::Start` / `Draw` | `0x280500` / `0x280c40` | `g_pRenderView[pnum]` assert, view loop | candidate |
 | players array | `.data` `0xbb7d08` (`game+0x14228`) | stride `0x3a8`, 16 | candidate |
