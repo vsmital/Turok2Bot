@@ -57,7 +57,7 @@ python tools/check-docs.py                   # relative links and paths in the d
 - Never test bots in a public lobby or against other people's games. Use split-screen or a private lobby, and close the game afterwards.
 - Steam must be running. Start the game only through `build/turok2bot-launch.exe`: it sets `SteamAppId`, which keeps the SteamStub from relaunching through Steam ([loader contract](Documentation/contracts/loader_contracts.md)).
 - Never run console commands that enable cheats (`map`, `give*`, `god`, `noclip`, `warp`, ...) without asking: they set the cheats flag and disable achievements. Reach maps through the game's own menus or lobby code.
-- `T2B_SELFTEST=1` dispatches `bot args one two` at the first tic; `T2B_EXEC="<cmd>"` runs one command at tic `T2B_EXEC_TIC` (default 300). Test hooks only.
+- `T2B_SELFTEST=1` dispatches `bot args one two` at the first tic; `T2B_EXEC="<cmd>"` runs one command at tic `T2B_EXEC_TIC` (default 300); `T2B_BOT_FIRST_ID=<n>` makes network bots take player ids from n up, as if remote players held the lower ones. Test hooks only.
 - Never write into the Steam install: no files next to `Turok2.exe`, no edits to `game.kpf` or `kexengine.cfg` without asking. Mods go in `mods/` only when a milestone calls for it.
 - The engine logs to `kexengine.log` in `%USERPROFILE%\Saved Games\Nightdive Studios\Turok 2 - Seeds of Evil\` (saves and `kexengine.cfg` live there too), locked while the game runs; our log is `%LOCALAPPDATA%\turok2bot\turok2bot.log`. [debugging.md](Documentation/debugging.md) says what to keep.
 

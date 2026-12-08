@@ -424,8 +424,9 @@ int t2b_bots_init(void)
 	                       (void **)&g_orig_is_local_id);
 }
 
-/* Network hosts: the LAN driver fires no join for a mid-match local player, so do what the local driver does. */
-static void join_local(int slot)
+/* Network hosts: the LAN driver fires no join for a mid-match local player, so do what the local driver does.
+ * The join takes player id = localnum; it is pointed at a free id instead, since remote joiners take the first free one. */
+static void join_local(int slot, int id)
 {
 	uint8_t *mgr = *(uint8_t **)T2B_VA(RVA_MULTI_MANAGER), *drv, *lp;
 	void **sp;
@@ -440,12 +441,14 @@ static void join_local(int slot)
 		t2b_log("bot add: no lobby entry for slot %d", slot);
 		return;
 	}
+	*(int *)(lp + LP_LOCALNUM) = id;
 	((void (*)(void *, int, void *))T2B_VA(RVA_LOBBY_FIRE))(((void *(*)(void))T2B_VA(RVA_LOBBY_LISTENERS))(), 0, sp);
-	t2b_log("bot add: fired lobby join for slot %d", slot);
+	*(int *)(lp + LP_LOCALNUM) = slot;
+	t2b_log("bot add: fired lobby join for slot %d as player %d", slot, id);
 }
 
 /* Tell remote clients about a host-local player, as the host does for a remote joiner. */
-static void announce(uint8_t *p, int slot)
+static void announce(uint8_t *p, int id)
 {
 	uint8_t *mgr = *(uint8_t **)T2B_VA(RVA_MULTI_MANAGER), *drv;
 
@@ -453,14 +456,15 @@ static void announce(uint8_t *p, int slot)
 	    *(uintptr_t *)drv == (uintptr_t)T2B_VA(RVA_VT_LOCAL_DRIVER))
 		return;
 	((void (*)(void *))T2B_VA(RVA_BROADCAST))(((void *(*)(void *))T2B_VA(RVA_MSG_PLAYER_JOINED))(p));
-	t2b_log("bot add: announced player %d to clients", slot);
+	t2b_log("bot add: announced player %d to clients", id);
 }
 
 int t2b_bot_add(void)
 {
-	int slot = t2b_count_local_users();
+	int slot = t2b_count_local_users(), id, first = 1;
 	uint8_t *p;
 	void *gm;
+	char v[8];
 
 	gm = game_mode();
 	if (!gm || *(uintptr_t *)gm == (uintptr_t)T2B_VA(RVA_VT_GAMEMODE_SP)) {
@@ -472,33 +476,37 @@ int t2b_bot_add(void)
 		t2b_log("bot add: no free local slot (%d in use)", slot);
 		return g_added;
 	}
-	p = t2b_player(slot);
-	if (*(uint8_t *)(p + PL_PRESENT)) {
-		/* A remote joiner takes the first free id; a local player always takes id = localnum. */
-		t2b_log("bot add: player id %d is taken; no more adds", slot);
+	/* T2B_BOT_FIRST_ID (test hook) starts the free-id search higher, as if remote players held the lower ids. */
+	if (GetEnvironmentVariableA("T2B_BOT_FIRST_ID", v, sizeof v))
+		first = atoi(v);
+	for (id = first < 1 ? 1 : first; id < MAX_PLAYERS && *(uint8_t *)(t2b_player(id) + PL_PRESENT); id++)
+		;
+	if (id >= MAX_PLAYERS) {
+		t2b_log("bot add: no free player id; no more adds");
 		g_auto = 0;
 		return g_added;
 	}
+	p = t2b_player(id);
 	t2b_add_local_player();
 	if (!*(uint8_t *)(p + PL_PRESENT))
-		join_local(slot);
-	t2b_log("bot add: slot %d present %d state %d puppet %p", slot, *(uint8_t *)(p + PL_PRESENT),
+		join_local(slot, id);
+	t2b_log("bot add: slot %d player %d present %d state %d puppet %p", slot, id, *(uint8_t *)(p + PL_PRESENT),
 	        *(int *)(p + PL_STATE), *(void **)(p + PL_PUPPET));
 	if (!*(uint8_t *)(p + PL_PRESENT)) {
-		/* PlayFab adds need a PlayFab user per slot (Documentation/engine/players.md). */
-		t2b_log("bot add: slot %d did not join; no more adds", slot);
+		/* PlayFab adds need a PlayFab user per slot; the local driver joins id = slot (Documentation/engine/players.md). */
+		t2b_log("bot add: player %d did not join; no more adds", id);
 		g_auto = 0;
 		return g_added;
 	}
-	g_is_bot[slot] = 1;
-	g_nav[slot].prev_region = -1;
+	g_is_bot[id] = 1;
+	g_nav[id].prev_region = -1;
 	/* Level start gives every id a puppet; only the game mode's join spawns it (state 3). */
 	if (*(int *)(p + PL_STATE) != 3) {
-		((void (*)(void *, int))VSLOT(gm, GM_PLAYER_JOINED * 8))(gm, slot);
-		t2b_log("bot add: game mode %p joined %d: state %d puppet %p", gm, slot,
+		((void (*)(void *, int))VSLOT(gm, GM_PLAYER_JOINED * 8))(gm, id);
+		t2b_log("bot add: game mode %p joined %d: state %d puppet %p", gm, id,
 		        *(int *)(p + PL_STATE), *(void **)(p + PL_PUPPET));
 	}
-	announce(p, slot);
+	announce(p, id);
 	return ++g_added;
 }
 
