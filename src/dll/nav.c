@@ -357,11 +357,15 @@ int t2b_nav_jump_edge(int ia, int ib, float mid[3])
 static int g_tele_src[TELE_MAX], g_tele_dst[TELE_MAX], g_teles;
 static float g_tele_pos[TELE_MAX][3]; /* where it fired */
 static uint8_t g_is_tele[PLAN_MAX], g_deadly[PLAN_MAX]; /* deadly: a bot died going through it */
+static int g_tele_of[PLAN_MAX]; /* a teleporter region's entry in g_tele_* */
 static void *g_tele_level; /* region array they belong to */
 
-static float g_cost[PLAN_MAX], g_key[3 * PLAN_MAX];
-static int g_prev[PLAN_MAX], g_heap[3 * PLAN_MAX];
-static unsigned g_seen[PLAN_MAX], g_closed[PLAN_MAX], g_gen;
+/* Plan nodes: a region by its index, and a teleporter region a player arrived in by teleport (which
+ * does not send them on) as count + its entry. */
+#define NODE_MAX (PLAN_MAX + TELE_MAX)
+static float g_cost[NODE_MAX], g_key[3 * NODE_MAX];
+static int g_prev[NODE_MAX], g_heap[3 * NODE_MAX];
+static unsigned g_seen[NODE_MAX], g_closed[NODE_MAX], g_gen;
 
 static void heap_push(int *n, int r, float key)
 {
@@ -425,52 +429,99 @@ static void tele_check_level(void)
 	}
 }
 
-/* The region a walker reaches from r along its e-th way on, or -1. */
-static int edge_to(int r, int e, int count)
+static int node_region(int u, int count)
 {
-	uint8_t *a = region_at(r), *b;
-	int nb;
-
-	if (g_is_tele[r])
-		return e < g_teles && g_tele_src[e] == r ? g_tele_dst[e] : -1;
-	if (e >= 3)
-		return -1;
-	b = *(uint8_t **)(a + 0xb8 + 8 * e);
-	nb = region_index(b);
-	return b && nb >= 0 && nb < count && !g_deadly[nb] && can_step(a, e, b) ? nb : -1;
+	return u < count ? u : g_tele_src[u - count];
 }
 
-/* The j-th region a walker reaches b from (j < 3 + g_teles), or -1. */
-static int edge_from(int b, int j, int count)
+/* The node a teleport into region r arrives at. */
+static int landing(int r, int count)
 {
+	return g_is_tele[r] ? count + g_tele_of[r] : r;
+}
+
+static int same_set(int a, int b)
+{
+	void *sa = *(void **)(region_at(a) + 0x18);
+
+	return sa && sa == *(void **)(region_at(b) + 0x18);
+}
+
+/* Where walking from node u into region nb leads: a teleporter fires only on entering its set. */
+static int walk_into(int u, int nb, int count)
+{
+	return u >= count && g_is_tele[nb] && same_set(g_tele_src[u - count], nb) ? landing(nb, count) : nb;
+}
+
+int t2b_nav_same_set(int a, int b)
+{
+	int count = *(int *)T2B_VA(RVA_REGION_COUNT);
+
+	return a >= 0 && b >= 0 && a < count && b < count && same_set(a, b);
+}
+
+/* The node a walker reaches from node u along its e-th way on (e < 3), or -1. */
+static int edge_to(int u, int e, int count)
+{
+	uint8_t *a, *b;
+	int nb;
+
+	if (u < count && g_is_tele[u])
+		return e == 0 ? landing(g_tele_dst[g_tele_of[u]], count) : -1;
+	a = region_at(node_region(u, count));
+	b = *(uint8_t **)(a + 0xb8 + 8 * e);
+	nb = region_index(b);
+	return b && nb >= 0 && nb < count && !g_deadly[nb] && can_step(a, e, b) ? walk_into(u, nb, count) : -1;
+}
+
+/* The j-th node a walker reaches node v from (j < 3 + g_teles), or -1. */
+static int edge_from(int v, int j, int count)
+{
+	if (v >= count) {
+		int d = g_tele_src[v - count];
+
+		if (j < 3) {
+			int na = region_index(*(uint8_t **)(region_at(d) + 0xb8 + 8 * j));
+
+			if (na < 0 || na >= count || !g_is_tele[na])
+				return -1;
+			na = landing(na, count);
+			for (int e = 0; e < 3; e++)
+				if (edge_to(na, e, count) == v)
+					return na;
+			return -1;
+		}
+		return j - 3 < g_teles && g_tele_dst[j - 3] == d ? g_tele_src[j - 3] : -1;
+	}
 	if (j < 3) {
-		uint8_t *a = *(uint8_t **)(region_at(b) + 0xb8 + 8 * j);
+		uint8_t *a = *(uint8_t **)(region_at(v) + 0xb8 + 8 * j);
 		int na = region_index(a);
 
-		if (!a || na < 0 || na >= count || g_is_tele[na])
+		if (!a || na < 0 || na >= count)
 			return -1;
+		na = landing(na, count);
 		for (int e = 0; e < 3; e++)
-			if (edge_to(na, e, count) == b)
+			if (edge_to(na, e, count) == v)
 				return na;
 		return -1;
 	}
 	j -= 3;
-	return j < g_teles && g_tele_dst[j] == b ? g_tele_src[j] : -1;
+	return j < g_teles && !g_is_tele[v] && g_tele_dst[j] == v ? g_tele_src[j] : -1;
 }
 
 /* safe: the region leads back to the map's largest strongly connected part. A route never leaves the
  * safe regions, so a drop into an area with no way out is no route. */
-static uint8_t g_safe[PLAN_MAX];
-static int g_comp[PLAN_MAX], g_order[PLAN_MAX], g_stk[PLAN_MAX], g_stk_e[PLAN_MAX];
+static uint8_t g_safe[NODE_MAX];
+static int g_comp[NODE_MAX], g_order[NODE_MAX], g_stk[NODE_MAX], g_stk_e[NODE_MAX];
 
 static void compute_safe(int count)
 {
-	int norder = 0, best = -1, best_size = 0, ncomp = 0, unsafe = 0;
+	int norder = 0, best = -1, best_size = 0, ncomp = 0, unsafe = 0, nodes = count + g_teles;
 
-	memset(g_comp, 0xff, sizeof(int) * count);
-	memset(g_safe, 0, (size_t)count);
+	memset(g_comp, 0xff, sizeof(int) * nodes);
+	memset(g_safe, 0, (size_t)nodes);
 	/* Kosaraju: finish order forward, then components backward. g_safe marks visited in the first pass. */
-	for (int s = 0; s < count; s++) {
+	for (int s = 0; s < nodes; s++) {
 		int sp = 0;
 
 		if (g_safe[s])
@@ -480,7 +531,7 @@ static void compute_safe(int count)
 		while (sp) {
 			int r = g_stk[sp - 1], e = g_stk_e[sp - 1]++, nb;
 
-			if (e >= (g_is_tele[r] ? g_teles : 3)) {
+			if (e >= 3) {
 				g_order[norder++] = r;
 				sp--;
 				continue;
@@ -515,11 +566,11 @@ static void compute_safe(int count)
 			best_size = size, best = ncomp;
 		ncomp++;
 	}
-	memset(g_safe, 0, (size_t)count);
+	memset(g_safe, 0, (size_t)nodes);
 	{
 		int sp = 0;
 
-		for (int r = 0; r < count; r++)
+		for (int r = 0; r < nodes; r++)
 			if (g_comp[r] == best)
 				g_safe[r] = 1, g_stk[sp++] = r;
 		while (sp) {
@@ -549,6 +600,7 @@ static void add_teleporter(int src, int dst, const float pos[3])
 		if (g_tele_src[i] == src)
 			return;
 	memcpy(g_tele_pos[g_teles], pos, sizeof g_tele_pos[0]);
+	g_tele_of[src] = g_teles;
 	g_tele_src[g_teles] = src;
 	g_tele_dst[g_teles++] = dst;
 	g_is_tele[src] = 1;
@@ -559,6 +611,14 @@ static void add_teleporter(int src, int dst, const float pos[3])
 void t2b_nav_teleporter(int src, int dst, const float pos[3])
 {
 	tele_check_level();
+	/* The player's region lags a tic: a known teleporter next to src that sends to dst fired. */
+	if (src >= 0 && src < PLAN_MAX && !g_is_tele[src])
+		for (int e = 0; e < 3; e++) {
+			int nb = region_index(*(uint8_t **)(region_at(src) + 0xb8 + 8 * e));
+
+			if (nb >= 0 && nb < PLAN_MAX && g_is_tele[nb] && g_tele_dst[g_tele_of[nb]] == dst)
+				return;
+		}
 	add_teleporter(src, dst, pos);
 }
 
@@ -599,6 +659,14 @@ static void scan_teleporters(int count)
 		} else if (*(uint16_t *)(set + 4) & SET4_JUMPPAD) {
 			if ((dst = t2b_nav_region((float *)(set + SET_JUMP_TARGET))) >= 0)
 				add_teleporter(i, dst, c), pads++;
+		} else
+			continue;
+		if (g_is_tele[i]) {
+			float d[3];
+
+			centroid(region_at(g_tele_dst[g_teles - 1]), d);
+			t2b_log("nav: %s region %d set %p (%.0f %.0f %.0f) -> region %d (%.0f %.0f %.0f)", *(uint16_t *)(set + 4) & SET4_JUMPPAD ? "jump pad" : "teleporter",
+			        i, (void *)set, c[0], c[1], c[2], g_tele_dst[g_teles - 1], d[0], d[1], d[2]);
 		}
 	}
 	t2b_log("nav: %d teleporter regions, %d jump pad regions, %d teleporter regions without a warp point", teles, pads, missing);
@@ -756,8 +824,9 @@ int t2b_nav_climb_wall(int idx, float c[3], float n[2])
 }
 
 /* A* from region `from` to region `to`; fills path (from .. to) and returns its length, 0 if none.
- * With `to` < 0 it floods instead and returns how many regions are reachable. */
-int t2b_nav_plan(int from, int to, int *path, int max)
+ * landed: the player arrived in `from` by teleport. With `to` < 0 it floods instead and returns how many
+ * nodes are reachable. */
+int t2b_nav_plan(int from, int landed, int to, int *path, int max)
 {
 	int count = *(int *)T2B_VA(RVA_REGION_COUNT), n = 0, len = 0, reached = 0;
 	float goal[3] = {0};
@@ -777,63 +846,68 @@ int t2b_nav_plan(int from, int to, int *path, int max)
 			compute_safe(count);
 		} __except (EXCEPTION_EXECUTE_HANDLER) {
 			t2b_log("nav: fault %08lx finding the main area", GetExceptionCode());
-			memset(g_safe, 1, (size_t)count);
+			memset(g_safe, 1, sizeof g_safe);
 			g_safe_dirty = 0;
 		}
 	}
+	if (landed && g_is_tele[from])
+		from = landing(from, count);
+	if (to >= 0)
+		to = landing(to, count); /* walking into a teleporter region sends a player on */
 	if (++g_gen == 0) {
 		memset(g_seen, 0, sizeof g_seen);
 		memset(g_closed, 0, sizeof g_closed);
 		g_gen = 1;
 	}
 	if (to >= 0)
-		centroid(region_at(to), goal);
+		centroid(region_at(node_region(to, count)), goal);
 	g_seen[from] = g_gen;
 	g_cost[from] = 0.0f;
 	g_prev[from] = -1;
 	heap_push(&n, from, 0.0f);
 	__try {
 		while (n > 0) {
-			int r = heap_pop(&n);
-			uint8_t *a = region_at(r);
+			int u = heap_pop(&n), r, sent;
+			uint8_t *a;
 			float ca[3];
 
-			if (g_closed[r] == g_gen)
+			if (g_closed[u] == g_gen)
 				continue;
-			g_closed[r] = g_gen;
+			g_closed[u] = g_gen;
 			reached++;
-			if (r == to)
+			if (u == to)
 				break;
+			r = node_region(u, count);
+			a = region_at(r);
+			sent = u < count && g_is_tele[u]; /* a teleporter's only way on is where it sends you */
 			centroid(a, ca);
-			for (int e = 0; e < (g_is_tele[r] ? g_teles : 3); e++) {
+			for (int e = 0; e < (sent ? 1 : 3); e++) {
 				uint8_t *b;
 				int nb, kind = 1;
 				float cb[3], dx, dy, dz, cost;
 
-				if (g_is_tele[r]) {
-					/* A teleporter's only way on is where it sends you. */
-					if (g_tele_src[e] != r)
-						continue;
-					nb = g_tele_dst[e];
-					b = region_at(nb);
+				if (sent) {
+					nb = landing(g_tele_dst[g_tele_of[u]], count);
+					b = region_at(node_region(nb, count));
 				} else {
 					b = *(uint8_t **)(a + 0xb8 + 8 * e);
 					nb = region_index(b);
 					if (!b || nb < 0 || nb >= count || g_deadly[nb] || edge_blocked(r, nb) || !(kind = can_step(a, e, b)))
 						continue;
+					nb = walk_into(u, nb, count);
 				}
-				if (g_closed[nb] == g_gen || (g_safe[r] && !g_safe[nb]))
+				if (g_closed[nb] == g_gen || (g_safe[u] && !g_safe[nb]))
 					continue;
 				centroid(b, cb);
 				dx = cb[0] - ca[0], dy = cb[1] - ca[1], dz = cb[2] - ca[2];
-				cost = g_cost[r] + (g_is_tele[r] ? 64.0f : sqrtf(dx * dx + dy * dy + dz * dz)) + (kind == 2 ? 256.0f : 0.0f);
+				cost = g_cost[u] + (sent ? 64.0f : sqrtf(dx * dx + dy * dy + dz * dz)) + (kind == 2 ? 256.0f : 0.0f);
 				if (g_seen[nb] == g_gen && g_cost[nb] <= cost)
 					continue;
-				if (n >= 3 * PLAN_MAX)
+				if (n >= 3 * NODE_MAX)
 					return 0;
 				g_seen[nb] = g_gen;
 				g_cost[nb] = cost;
-				g_prev[nb] = r;
+				g_prev[nb] = u;
 				dx = goal[0] - cb[0], dy = goal[1] - cb[1], dz = goal[2] - cb[2];
 				heap_push(&n, nb, cost + (to >= 0 ? sqrtf(dx * dx + dy * dy + dz * dz) : 0.0f));
 			}
@@ -851,7 +925,7 @@ int t2b_nav_plan(int from, int to, int *path, int max)
 	if (len > max)
 		return 0;
 	for (int r = to, i = len - 1; r >= 0; r = g_prev[r], i--)
-		path[i] = r;
+		path[i] = node_region(r, count);
 	return len;
 }
 
@@ -900,7 +974,7 @@ void t2b_nav_explain(int from)
 	int count = *(int *)T2B_VA(RVA_REGION_COUNT), logged = 0;
 	char a[256], b[256];
 
-	if (t2b_nav_plan(from, -1, NULL, 0) <= 0)
+	if (t2b_nav_plan(from, 0, -1, NULL, 0) <= 0)
 		return;
 	for (int r = 0; r < count && logged < 40; r++) {
 		uint8_t *ra = region_at(r);

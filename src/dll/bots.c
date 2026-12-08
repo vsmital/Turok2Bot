@@ -89,6 +89,7 @@ typedef struct {
 	unsigned item_refusals, item_pause; /* unreachable pickups in a row; no pickup goals before item_pause */
 	float hist[3][3]; /* origin each of the last 3 seconds */
 	float prev_pos[3]; /* last tic's origin and region, to spot teleports */
+	int landed; /* the region a teleport put the bot in, until it leaves it */
 	int prev_region;
 } bot_nav_t;
 
@@ -230,7 +231,7 @@ static void drop_goal(int id, bot_nav_t *nv, const char *why)
 
 static int replan(bot_nav_t *nv, int cur)
 {
-	nv->path_len = t2b_nav_plan(cur, t2b_nav_region(nv->goal), nv->path, PATH_MAX);
+	nv->path_len = t2b_nav_plan(cur, cur == nv->landed, t2b_nav_region(nv->goal), nv->path, PATH_MAX);
 	nv->path_pos = 0;
 	nv->off_path = 0;
 	return nv->path_len;
@@ -362,6 +363,11 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 		g_follow = GetEnvironmentVariableA("T2B_FOLLOW", v, sizeof v) && v[0] == '1';
 	if (cur < 0)
 		return;
+	/* Put down by a spawn or a teleport rather than walking in: a teleporter region does not send it on. */
+	if (nv->prev_region < 0 || dist2d(pos, nv->prev_pos) > 400.0f)
+		nv->landed = cur;
+	else if (cur != nv->landed)
+		nv->landed = nv->landed >= 0 && t2b_nav_same_set(nv->landed, cur) ? cur : -1;
 	if (nv->prev_region >= 0 && dist2d(pos, nv->prev_pos) > 400.0f) {
 		t2b_nav_teleporter(nv->prev_region, cur, nv->prev_pos);
 		t2b_log("bot %d: teleported from region %d (%.0f %.0f %.0f) to (%.0f %.0f %.0f)", id, nv->prev_region,
@@ -520,14 +526,16 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 		drop_goal(id, nv, "no route");
 		return;
 	}
-	if (t2b_nav_tele_point(nv->path[nv->path_pos], target)) {
+	if (cur != nv->landed && t2b_nav_tele_point(nv->path[nv->path_pos], target)) {
 		/* In a teleporter's region: walk to where it fired, not on toward where it sends us. */
 	} else if (nv->path_pos + 1 < nv->path_len) {
 		/* Aim past wall regions at the next one a player stands on, or at a wall to climb. */
 		int k = nv->path_pos + 1;
 		float c[3], wn[2];
 
-		while (k + 1 < nv->path_len && k < nv->path_pos + 6 && t2b_nav_steep(nv->path[k]) && !t2b_nav_climb_wall(nv->path[k], c, wn))
+		/* Never past a wall back to the region the bot stands in: off a pad and back on sets it off. */
+		while (k + 1 < nv->path_len && k < nv->path_pos + 6 && t2b_nav_steep(nv->path[k]) && !t2b_nav_climb_wall(nv->path[k], c, wn) &&
+		       nv->path[k + 1] != cur)
 			k++;
 		/* Into a floor neighbour: aim at the edge between, since a thin region's centroid can lie off the way in. */
 		if (!t2b_nav_tele_point(nv->path[k], target) &&
@@ -619,7 +627,7 @@ static void log_stats(int id, unsigned n)
 	bot_nav_t *nv = &g_nav[id];
 
 	uint8_t *pup = *(uint8_t **)(t2b_player(id) + PL_PUPPET);
-	int cur = pup ? t2b_nav_puppet_region(pup) : -1, reach = cur >= 0 ? t2b_nav_plan(cur, -1, NULL, 0) : 0;
+	int cur = pup ? t2b_nav_puppet_region(pup) : -1, reach = cur >= 0 ? t2b_nav_plan(cur, 0, -1, NULL, 0) : 0;
 
 	t2b_log("bot %d: %u s: goals reached %u (items %u of %d, detours %u) dropped %u refused %u, chases %u, stuck %u s, died %u, travelled %.0f; "
 	        "region %d reaches %d of %d", id, n / 60, nv->reached, nv->items, t2b_item_count(), nv->detours, nv->dropped, nv->refused, nv->chases, nv->stuck_secs, nv->deaths,
