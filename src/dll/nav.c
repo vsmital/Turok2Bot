@@ -173,6 +173,22 @@ void t2b_nav_route_cmd(void)
 			        id, *(float *)(pup + ACT_ORIGIN), *(float *)(pup + ACT_ORIGIN + 4),
 			        *(float *)(pup + ACT_ORIGIN + 8), clips[i], from, to, ok, out[0], out[1], out[2]);
 		}
+		/* To check against the outline showregioninfo (with showcollision) draws around the host. */
+		{
+			uint8_t *wc = *(uint8_t **)(host + 0x188), *r;
+			int hr = t2b_nav_region((float *)(host + ACT_ORIGIN));
+			float *v[3];
+
+			if (hr >= 0) {
+				r = *(uint8_t **)T2B_VA(RVA_REGIONS) + (size_t)hr * REGION_SIZE;
+				for (int i = 0; i < 3; i++)
+					v[i] = *(float **)(r + 0x28 + 8 * i);
+				t2b_print("host at (%.0f %.0f %.0f): region %d (engine %d), corners (%.0f %.0f %.0f) (%.0f %.0f %.0f) (%.0f %.0f %.0f)",
+				          *(float *)(host + ACT_ORIGIN), *(float *)(host + ACT_ORIGIN + 4), *(float *)(host + ACT_ORIGIN + 8), hr,
+				          wc ? region_index(*(void **)(wc + 0x68)) : -1, v[0][0], v[0][1], v[0][2], v[1][0], v[1][1], v[1][2],
+				          v[2][0], v[2][1], v[2][2]);
+			}
+		}
 		return;
 	}
 	t2b_print("bot route: no spawned bot");

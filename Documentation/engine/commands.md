@@ -39,7 +39,7 @@ Console print: global `kexPlatformAppSDLWindows` at 0xb05ec0 (vtable 0x887308): 
 | `testsplitscreen` | Starts a split-screen test game |
 | `kexmultiplayer`, `map`, `spectate`, `suicide` | Game and match control |
 | `debugai`, `debugainextpage` | Enemy AI state |
-| `showregioninfo`, `showlinkedareanodes`, `debugrejecttable`, `showcollision` | Sectors, regions and links the pathfinder uses |
+| `showregioninfo`, `showlinkedareanodes`, `debugrejecttable`, `showcollision` | Sectors, regions and links the pathfinder uses. Each only flips a byte (`showcollision` `0xc687d4`, `showregioninfo` `0xc687dc`) and sets no cheat flag; the draw `0x3a5160` returns unless `showcollision` is on, and draws coloured outlines, no region numbers |
 | `printnearbyactors`, `spawnactor` | Actor inspection |
 | `giveweapons`, `givempweapons`, `giveammo`, `god`, `noclip`, `fly`, `warp` | Test setup |
 | `listcmds`, `listvars`, `condump`, `kexlog`, `kexlog_channels` | Discover cvars and log channels at run time |
