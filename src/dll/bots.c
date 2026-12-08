@@ -285,6 +285,16 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 		if (nv->have_goal && !replan(nv, cur))
 			drop_goal(id, nv, "no route");
 	}
+	if (nv->prev_region >= 0 && cur != nv->prev_region && t2b_nav_safe(nv->prev_region) && !t2b_nav_safe(cur)) {
+		char a[200], b[200];
+
+		t2b_nav_describe(nv->prev_region, a, sizeof a);
+		t2b_nav_describe(cur, b, sizeof b);
+		t2b_log("bot %d: left the main area at (%.0f %.0f %.0f) %s -> (%.0f %.0f %.0f) %s; path step %d of %d (next %d), %s", id,
+		        nv->prev_pos[0], nv->prev_pos[1], nv->prev_pos[2], a, pos[0], pos[1], pos[2], b, nv->path_pos, nv->path_len,
+		        nv->have_goal && nv->path_pos + 1 < nv->path_len ? nv->path[nv->path_pos + 1] : -1,
+		        t2b_fight_recent(id, n) ? "fighting" : "not fighting");
+	}
 	memcpy(nv->prev_pos, pos, sizeof nv->prev_pos);
 	nv->prev_region = cur;
 	/* Chase an enemy that went out of sight to where it was last seen. */

@@ -141,6 +141,14 @@
 #define WC_WATER_LEVEL 0xc0 /* int: 3 under, 2 surface, 1 out, 0 no water */
 #define WC_REGION 0x68 /* region *; its set pointer at +0x18 */
 #define SET_SURFACE 0x20 /* float: water surface height */
+#define SET_TELEPORT 0x40000 /* set +0: entering teleports */
+#define SET6_LOCAL_TELEPORT 0x40 /* set +6: to the warp point with id set +0x44 */
+#define SET_WARP_ID 0x44 /* s16 */
+#define SET4_JUMPPAD 0x1000 /* set +4: entering throws a player to set +0x28 */
+#define SET_JUMP_TARGET 0x28 /* float[3] */
+#define ACT_TYPE 0x80 /* int */
+#define ACT_TYPE_WARP_POINT 20001
+#define ACT_TID 0x88 /* int */
 #define MS_MODE 0x7c /* platform: 0 at start, 1 moving to end, 2 at end, 3 returning */
 #define RVA_VT_PLATFORM 0x8a98f8u
 #define PLAT_TYPE 0x6c /* collisionType: 0 moves its regions, 1 cylinder, 2 box */
@@ -227,6 +235,7 @@ int t2b_nav_plan(int from, int to, int *path, int max);
 void t2b_nav_teleporter(int src, int dst, const float pos[3]);
 int t2b_nav_tele_point(int idx, float out[3]);
 int t2b_nav_steep(int idx);
+int t2b_nav_safe(int idx);
 int t2b_nav_climb_wall(int idx, float c[3], float n[2]);
 void t2b_nav_deadly(int idx);
 void t2b_nav_explain(int from);

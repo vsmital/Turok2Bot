@@ -128,7 +128,7 @@ Consequences for a walker:
 
 ## Line of sight (hitscan)
 
-All `candidate` (capstone and Ghidra reads, no run). Script `kWorldComponent::HitScan` `0x329bd0` is the engine's segment trace, the same core (`Clip_Trace` `0x220290`) the AI's can-see-target `0x2efda0` uses.
+`candidate` (capstone and Ghidra reads) unless a run is named. Runs (2026-12-08): the enumeration below finds 4 teleporter regions on Lair of Oblivion and 6 on City-4, each with its warp point, and 4 jump pad regions on Escheria and 2 on City-4; on Escheria a bot rode jump pad region 287 from z -307 to the floor at 1 (jump pad flag, landing point: `confirmed`). Script `kWorldComponent::HitScan` `0x329bd0` is the engine's segment trace, the same core (`Clip_Trace` `0x220290`) the AI's can-see-target `0x2efda0` uses.
 
 - `void HitScan(kexWorldComponent *wc, kClipInfo *out, const kVec3 *start, const kVec3 *end, uint clip, float radius)`: `rcx`, `rdx`, `r8`, `r9`, `[rsp+0x28]`, `[rsp+0x30]` (float in the stack slot); `al` = hit. It fills `out` itself, then traces with `wc+0x120` as state, `wc+0x68` as start region and `wc+8` (owner) as the actor to ignore. Use the bot puppet's `+0x188`.
 - `Clip_Trace` directly needs a constructed 0x118-byte state (`0x210c50`, freed by `0x210b40`); the start region may be 0 with `CF_POLYCOLLISION` (`0x385098`, `0x3b0de8` pass 0). Returns `out->clipResult != 0`.
@@ -247,12 +247,45 @@ Properties (registration chain `0x30db70`..`0x30edf0`, name and offset in each `
 
 Everything `FindPath` touches on the actor is generic (`+0x20` origin, `+0x60` refcount, `+0x188` world component: `+0x68` region, `+0xd0` flags, `+0xe0`, `+0x08`), so a `kexPuppet` should do. Per bot: allocate 0x1af0 bytes (16-aligned), call `0x2d1ee0`; each few tics call `0x2f29b0(pf, puppet, &goal, World_FindRegion(&g_world, 0, &goal), clip)` on the game thread; on 1 steer towards `pf+0x1988` (yaw delta from `atan2f(dx, dy)` minus puppet `+0x38`, forward axis); on 0 pick another goal. Destroy with `0x2d1f90` before freeing, and never across a level change (the regions are reallocated).
 
+## Teleporters
+
+All `candidate` (capstone and Ghidra reads, no run). Teleporters and jump pads are **region-set properties**, not actors: no trigger class exists (no teleport class in RTTI). Set offsets come from the editor's region-property panel `0x41aab0`, whose staging struct is set + 0x28c (its Water Height `+0x2ac`, Jump Pad Height `+0x2c0` and Jump Pad Time `+0x2e3` land on the fields the game code reads).
+
+| Set off | Type | Editor name | Use |
+|---|---|---|---|
+| `+0` | u32 | flags | 0x40000 Teleport, 0x200000 Teleport Air |
+| `+4` | u16 | flags | 0x1000 Jumppad |
+| `+6` | u16 | flags | 0x40 Local Teleport (the only kind that works in MP); without it the game mode's level warp runs |
+| `+0x28` | kVec3 | Jump Pad Position | jump pad landing point |
+| `+0x34` | float | Jump Pad Height | arc height above the straight line |
+| `+0x40` + i·2 | s16 | Arg 1..8 | Arg 3 (`+0x44`) = destination warp id |
+| `+0x57` | u8 | Jump Pad Time | flight time, ×15 timer units |
+| `+0x5c` | | Tag ID | |
+
+| What | Evidence |
+|---|---|
+| Arming: the puppet's `OnEnterRegion` handler `0x384580` (delegate stored at `0x388a98`) sets puppet `+0x230 \|= 0x40` when the new region's set has 0x40000, puppet `+0x74` >= 8 and actor flags `+0x84 & 0x8000` are clear (`0x3847c8..0x3847ea`). `OnEnterRegion` fires only when the set index (region `+0` s16) changes (`0x384950`) | disasm |
+| Firing: `kexPlayer` tick `0x37b310` (called by `kexGameModeNetwork` Tick, slot 9 `0x3343a0`), tail `0x37b5c3..0x37b66d`: puppet `+0x230 & 0x40`, `wc = puppet+0x188`, `wc+0xd0 & 4` clear (not on a platform), set of region `wc+0x68` has 0x40000, and on the floor (`0x32a6d0`: owner z − `wc+0xf8` <= 0.5) or set has 0x200000. Clears bit 0x40; with set `+6 & 0x40` calls `WarpToDestination(player, (s16)set+0x44, 1)`; otherwise `gm->vtbl[0xb8/8](gm, id, region)`, the empty `ret` `0x2a0f0` in every network mode (SP `0x33cda0`, level warp) | disasm; vtables `0x8ab0c8`, `0x8ab210`, `0x8acd40` slot 23 |
+| `WarpToDestination(player, id, fx)` `0x37adb0`: first object on `0xbb7bf0` that is-a `kexActor` with type `+0x80` == 20001 (`kActor_WarpPoint`, `defs/common.txt`) and TID `+0x88` == id (id < 0: first actor of type 100, the SP start) and a world component `+0x188`; calls `Puppet_Teleport(puppet, actor+0x20, actor+0x38 yaw, actor wc+0x68, fx)`; returns 0 if none | Ghidra; TID accessor `0x22f320` (`lea rax,[rcx+0x88]`, script `int32 &TID()`) |
+| `Puppet_Teleport(puppet, pos, yaw, region, fx)` `0x384950`: null region → `World_FindRegion`; `OnExitRegion`/`OnEnterRegion` on a set change; origin `+0x20` (region centroid if `pos` is outside it); `wc+0xf8/+0xfc` floor/ceiling; yaw `+0x38` wrapped; zeroes `+0x3c..+0x44`, `+0x494..+0x4a0`; fx spawns `particles/generic_teleport.particle`. Every MP `Respawn` uses it too | Ghidra; callers by `xref.py` |
+| Jump pad start `0x382850(puppet, region)`, from `OnEnterRegion` (`0x3847f8`) and the ground state (`0x381895`): set `+4 & 0x1000`, puppet mode `+0x3a0` != 9; in a netgame (`.data 0xbb7c09` != 0) no gate (SP: set flags 0x800/0x20000 need inventory 0x111e/0x111f). `0x3822f0`: z − floor <= 1.024; stores region `+0x4b0`, start `+0x4b8`, timer `+0x4a8` = 0, yaw `+0x4c4` = `atan2f(set.x − x, set.y − y)`; mode `+0x3a0` = 9 | Ghidra |
+| Jump pad flight `0x382530` (mode 9 in `0x387437`, `0x3878fc`): timer += 0.25 per call; f = timer / (set `+0x57` × 15); position = lerp(start, set `+0x28`, f), z + 4·(f − f²)·set `+0x34`, moved by `0x32a7b0` with clip 0x10e085; yaw turns toward `+0x4c4`; at f >= 1 mode 0. A fixed arc to a point, no launch velocity | Ghidra |
+
+**Enumerating at load** (host, regions built): for each region `r` = `world+0x68` + i·0x188, i < `world+0x74`, `s = *(r+0x18)`:
+
+- Teleporter: `*(u32*)s & 0x40000` and `*(u16*)(s+6) & 0x40`. The trigger area is every region of that set (group by `s`), entered from another set, standing on the floor unless `*(u32*)s & 0x200000`. Destination: walk `0xbb7bf0` (node `[0]` next, `[2]` object) for an is-a `kexActor` with `+0x68` clear, `*(int*)(o+0x80)` == 20001, `*(int*)(o+0x88)` == `*(s16*)(s+0x44)`, `*(o+0x188)` non-null: point `o+0x20`, yaw `*(float*)(o+0x38)`, region `*(*(o+0x188)+0x68)`. No match: the region does nothing.
+- Jump pad: `*(u16*)(s+4) & 0x1000`: entering a region of that set on the floor flies the player to `s+0x28` (kVec3), peak `*(float*)(s+0x34)` above the line, in `*(u8*)(s+0x57)`×15 / 0.25 flight calls.
+
+Open: the run observation that Harbor-9's teleporter regions carry set 0x40100040 (no 0x40000) conflicts with this; the 400-unit detector probably records the region before the teleport region, since arming and firing can fall in one tic. A run should dump set `+0`, `+6`, `+0x44` per region and the WarpPoint TIDs. Also open: whether `0x382530` runs once per tic, and what puppet `+0x74` counts.
+
 ## Open
 
 - Which `clipFlags` a puppet should pass (its movement component's value is unread; `CF_CHARACTER` is a guess to test), and whether the player's movement then crosses every edge the search accepts.
 - Whether the player yaw uses the same `atan2f(dx, dy)` convention as the AI.
 - Lifts ([Lifts](#lifts)): whether lift shafts share vertices with their wall regions; which `collisionType` the MP maps' lifts use; the mode-tick rate (time units of `moveTime` and the delays); a run reading `+0xd0`, `ms+0x7c` and the lift region's floor while a puppet rides. How the AI uses `EAIGF_CLIMBUP`/`EAIGF_DROPOFF`, and the player climb state's entry and inputs (see [Lifts, jumps and climbing](#lifts-jumps-and-climbing-partial)).
 - How the player's own movement treats a neighbour edge across a height step (`0x21bf60` skips regions whose lowest vertex is more than half the height above the mover).
+- H2 Whoa!: bots drop from the upper walkways into the ground floor during fights, though routes and strafes keep to the main area.
+- Routes longer than the 30 s goal timeout on the large maps (City-4).
 - `PathTarget()` (`kAITargetInfo &`, method `0x293c00`) and the AI's target modes from `0x2ef320` were not traced further.
 
 ## Run (2026-12-07)
@@ -345,3 +378,7 @@ Logs in `out/runs/20261208-swim/`.
 - **Swimming.** In water (puppet mode 3 or 4) a bot pitches toward its next point, holds jump to rise when it lies above, and at the surface releases jump one tic and presses it to leave. On City-4 with goals alternating between the pool floor (-1536) and the floor above (`T2B_GOAL`), one bot made 29 trips in 4 minutes with no goal dropped; each climb out of the pool took 4-6 s. A 4-minute roam with 3 bots: stuck 24, 3 and 5 s.
 - **Climbing.** Steering aimed past climb walls at the next floor, so bots met them up to 90° off and the engine's 40° gate refused the step. Bots now aim at the climb wall, square up to it within 96 units, slide along it toward its centre, tap jump after 20 tics without climbing, and never jump while climbing. With goals across each wall: Moonlit Mayhem region 323 (Ladder, 0 to 310), never climbed before, 82 goals in 3 minutes, about 2.6 s up; Lair region 288 climbed on the first approach (317 to 609 in 1.5 s), roaming 28 goals, 4 s stuck, none dropped (was 21, 21 s, 2); City-4 region 146 climbed every 4-6 s.
 - **Climb walls (before the fix).** On Lair the bot stalled up to 15 s at the foot of Climb wall region 288 (flags 0x18, 317 to 625) before the stuck jump got it climbing; on City-4 Ladder wall region 146 (-307 to 0) cost three 30 s goal timeouts.
+- **One-way drops.** At load the planner reads teleporters and jump pads from the region sets ([Teleporters](#teleporters)) and adds their edges, finds the largest strongly connected part of the step graph (the main area) and marks a region safe if it can reach it. Routes and combat strafes never step from a safe region into an unsafe one. Main areas: Lair 805 of 866, Escheria 252 of 288 (74 reachable before), City-4 1083 of 1240, H2 Whoa! 71 of 265.
+- **Climb walls as floors.** A step off a steep region lands at its foot (`can_step` measures the rise from the wall's lowest vertex), and a puppet the engine places on a non-climbable wall above its foot is put on the floor beside it. Aiming past the next points stops at a climb wall.
+- **Results, 3 minutes, 1 bot.** Lair 38 goals, 9 s stuck, 1 dropped; Escheria 25 goals, 4 s stuck, none dropped, never left the main area; City-4 5 goals, 3 s stuck, 3 dropped, all 30 s timeouts on routes of 35-53 regions (before: 5 goals in 4 minutes, 20 s stuck).
+- **H2 Whoa!** (no teleporters or jump pads) still loses bots to the ground floor in fights, about 9 times in 3 minutes with 3 bots, with strafing off as well; they leave the upper walkways across their edges (sets 0x40100040 to 0x40100008). Left open.
