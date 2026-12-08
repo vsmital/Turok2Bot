@@ -34,7 +34,7 @@ Taking (vtable slot 16, `OnTouch(pickup, toucher)`; the toucher must be a `kexPu
 - A taken pickup is removed; it is not hidden. The generator's tick (`0x3020f0`) drops removed objects from its spawned list.
 - Generator fields: `+0xc8` flags (0x1 infinite), `+0xcc` `generatorType` (0 single object), `+0xd0` `total`, `+0xd2` `maxActive` (s16), `+0xd4` / `+0xd8` `intervalTime1` / `intervalTime2`, `+0xdc` `singleObjectType` (s16), `+0xe0` current interval, `+0xe4` remaining, `+0xe8` spawned object pointers (capacity `+0xf4`).
 - Modes on the owner's `kexModeStateComponent` (`actor+0x1b8`): `MODE_Setup` (`0x302ff0`: `+0xe0` = random between the two interval times), `MODE_WaitTick` (`0x3030b0`), `MODE_Produce` (`0x303370`), `MODE_ProduceTick`. WaitTick holds time-in-mode `ms+0x90` at 0 while the live count ≥ `maxActive`; once below, it switches to Produce when `ms+0x90` ≥ `+0xe0`. So the item reappears `+0xe0 − ms+0x90` mode-time units after it was taken (`ms+0x90` grows 0.25 per mode tick).
-- WaitTick never produces for `generatorType` 0 when `.data` `0xbb7c09` is 4 or 6; when it is 5, a spawned `kexWeaponPickup` is removed at once and the generator disabled (`0x302c40`). So `0xbb7c09` holds a mode value, not only a flag; which network modes 4, 5, 6 are is open.
+- WaitTick never produces for `generatorType` 0 when `.data` `0xbb7c09` is 4 or 6; when it is 5, a spawned `kexWeaponPickup` is removed at once and the generator disabled (`0x302c40`). So `0xbb7c09` holds a mode value, not only a flag; 4 is Last Turok Standing, 5 Rok Mix, 6 InstaRok ([players](players.md#instarok)).
 
 ## Touching
 

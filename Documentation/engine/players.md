@@ -145,7 +145,7 @@ Consequence: a host's mid-match `addlocalplayer` in a LAN game creates a host lo
 | Friendly fire is off in TDM, with no cvar: the damage function `0x23a090` (victim, inflictor, ...; applies damage via `0x221490` -> victim slot 14) returns early when `IsTeamGame()`, the victim is a puppet, the attacker (inflictor's owner `+0x90`, or the inflictor itself, a puppet) has a `kexPlayer`, and both teams are >= 0 and equal. Self-damage is filtered the same way. Two puppet effect handlers (`0x383d50`, `0x383f90`, registered by puppet slot 31 `0x388570`) and auto-aim tracking `0x2864e0` also skip same-team sources | disasm `0x23a1fd..0x23a21e`, `0x383e0a`, `0x384005`; bots firing at teammates left them at 100 health (run 2026-12-08, Team Rok Match, 3 bots) | confirmed |
 | Teammate test (engine idiom, no helper function): `gm->vfunc[36](gm)` (`+0x120`, `gm` = `*0xbb7c18`) && `a+0x190 >= 0` && `a+0x190 == b+0x190` | `0x23a090`; HUD `0x260150` keys colours off the same test; `t2b_teammates` in `src/dll/bots.c` uses it, and bots then fought only the other team (run 2026-12-08, Team Rok Match, 3 bots) | confirmed |
 | Team scores: `gm+0x68` int[2] (red, blue). `OnKill` `0x347f20` (host): killer `+0x390` += 1 and its team += 1; suicide: `+0x390` -= 1 and own team -= 1; victim `+0x394` += 1. Win check `0x347bb0`: team score >= `gm+0x1c` (limit) or time `gm+0x18` >= `gm+0x24` -> `0x347c60(gm, 0/1/-1)`. Reset by slot 12 `0x3475d0` | Ghidra | candidate |
-| Survival's `Respawn` (`0x3463d0`, vtable `0x8ad030` slot 35) sets every player to team 0; its `IsTeamGame` is false, so no filtering | Ghidra; `.rdata` `0x8ad148` | candidate |
+| Survival's `Respawn` (`0x3463d0`, vtable `0x8ad030` slot 35) sets every player to team 0; its `IsTeamGame` (slot 36, `.rdata` `0x8ad150`) is `0x56c50`, true, so players do not damage each other | Ghidra; `.rdata` `0x8ad148`, `0x8ad150` | candidate |
 
 For a bot on a chosen team (host): after `gameMode->vfunc[20](gm, id)` (which assigns the smaller team and spawns), call `gameMode->vfunc[37](gm, id, team)`; with `sv_forcebalanceteams` 1 it refuses an unbalancing move. Writing `+0x190` alone leaves the colour stale until the next respawn, tells no client, and the next `Respawn` overrides it when teams are unbalanced (or if it is not 0/1). Setting it before `vfunc[20]` is useless: join resets it to -1.
 
@@ -188,8 +188,27 @@ For bots (host): a bot added in warmup plays at once; one added during a round (
 
 For bots (host): `gm` = `*0xbb7c18`, mode byte `.data` `0xbb7c09` == 3. Who is it: `*(int *)(gm+0xa8)` (-1 none); am I it: that `== kexPlayer+0x120` (or puppet `+0x230 & 0x200000`). Non-monkeys score only by killing the monkey; other kills score nothing (the victim still drops its weapon). The monkey scores only by touching the tag: `*(void **)(gm+0xb0)` non-null with `+0x68` clear, origin `+0x20` (or the one live `0x89e610` object on the list `0xbb7bf0`); it cannot take weapon or ammo pickups. Becoming the monkey or dropping it respawns the player elsewhere, so a route in progress goes stale.
 
+## InstaRok
+
+`kexGameModeInstaGib` (Insta Rok, `sv_gamemode` 6: help string `0x89b000`; name `$mp_insta_rok` in slots 6/7 `0x330580`/`0x330810`; `source\game\gameMode\gameModeInstaGib.cpp`) vtable `0x8ab778`. Against DM it overrides slots 0 (class info `0xb14cb0`), 1 (dtor), 6, 7, 14 (`FindPlayerStart` `0x3308e0`, DM starts 1120 only), 17 (`OnKill` `0x330ac0`), 20 (join `0x330cb0` = `0x335310` + spawn `0x331480`), 21 (`PlayerBeginLevel` `0x330ce0`), 26 (unspectate `0x330e40`), 27 (respawn on press `0x331380`, same test as DM: dead, state 3, puppet `+0x74` > `+0x4d8` + 180) and 35 (`Respawn(gm, id, spot)` `0x330f50`); tick (9), start (11), reset (12) and the rest are DM's. All `candidate` (Ghidra reads, no run).
+
+| Fact | Evidence | Status |
+|---|---|---|
+| Loadout: `Respawn` skips DM's loadout (`0x378c80`); it clears every entry's owned byte (`+0x198[i]+8`), sets entry 10 (PlasmaRifle) owned and its ammo count to its ammo def's first int, and makes 10 current (`+0x1b0` = 10, `+0x1b4` = -1, `+0x1bc` = 0; old weapon lowered `0x287e40`, new raised `0x288180`). Skipped when puppet `+0x230 & 0x100000` | Ghidra `0x330f50; Run 2026-12-08 (3 bots, N64 Endangered Species): bots held weapon 10 throughout (our switch code takes only owned weapons) | confirmed |
+| Health 1: after `0x379120` (100) `Respawn` writes 1.0 (`0x3f800000`) to `kexPlayer+0x1dc` and puppet `+0x70`, so any damage kills. No damage rule of its own: class info `0xb14cb0` is referenced only by its registration (`0x1c389`, `0x1c39e`, `0x1c423`) and slot 0 | Ghidra `0x330f50`; rip-relative sca; Run 2026-12-08 (3 bots, N64 Endangered Species): bots fought at health 1, the HUD showed 1 | confirmed |
+| Infinite ammo: the ammo consumers `0x379b60` (primary, entry `+0x10`) and `0x379c10` (alt, `+0x18`) subtract nothing when the mode byte is 6 (as with cheat bit `.data` `0xbb7c0c & 4`) | Ghidra; `cmp byte [0xbb7c09], 6` at `0x379ba0`, `0x379c4c`, the only two | candidate |
+| No pickups from generators: generator WaitTick `0x3030b0` returns at once for `generatorType` 0 when the mode byte is 4 or 6 ([items.md](items.md)). Weapon and ammo pickups' `OnTouch` (`0x279920`, `0x279d20`) have no mode test, so a pickup placed without a generator would still be taken | Ghidra `0x3030b0` (`(mode - 4) & 0xfd == 0`) | candidate |
+| Weapon: PlasmaRifle (`kWpn_PlasmaRifle`, script `TurokPlasmaRifle`), particle `Plasma` (type 9), 25600 u/s, no gravity ([projectiles.md](projectiles.md)); one fire event per `ATK1` cycle (`anims/Weapon_Plasma_Rifle.anim` holds one 9.0); the script plays the rest of `ATK1` faster (x64 in MP) once its track time reaches 0.5. `allowUnderwater` FALSE. Has a scope (`projectileSnipe` `kParticle_PlasmaSnipe`) | defs, script, anim | candidate |
+| `OnKill` `0x330ac0` (host): DM's without the weapon drop. Inflictor must be a puppet; nothing in intermission (`gm+0x4c`); victim `+0x394` += 1; killer `+0x390` += 1, suicide -1; then DM's win check `0x32c7f0` (`sv_fraglimit` `gm+0x1c`, time `gm+0x18 >= gm+0x24`) | Ghidra `0x330ac0`, `0x32ccc0` | candidate |
+| `Respawn` spot: farthest from other living state-3 players over `gm+0x50` (`0x32c660`), as DM | Ghidra | candidate |
+
+For bots (host): mode byte `.data` `0xbb7c09` == 6. Keep weapon 10: `SelectWeapon` does not check ownership, so switching by the near/far list would arm a bot with a weapon it does not own. Expect no pickups (hunt the nearest enemy). One hit kills, ammo is unlimited, the shot is a 25600 u/s particle. Underwater the rifle is not usable. Runtime reads: `+0x1b0` == 10, puppet `+0x70` == 1.0 after a spawn, entry 10's ammo count unchanged after firing, frags `+0x390`.
+
+Raptor Fest (`sv_gamemode` 7) is `kexGameModeSurvival` (vtable `0x8ad030`; slot 7 `0x3447a0` sets `$mp_raptorfest` and loads `defs/raptorFestInfo.txt`); Rok Mix (5) is `kexGameModeRNG` (vtable `0x8abe78`; slot 7 `0x336530`, `$mp_rok_mix`). Candidate.
+
 ## Open
 
+- InstaRok: how long one PlasmaRifle `ATK1` cycle lasts and whether a 10-tic press fires; whether a plasma impact damages its shooter (in non-team modes the sweep `0x23b240` does not exempt the shooter or its owner, unlike SP and Raptor Fest); whether any map places pickups without a generator.
 - Frag Tag: whether the monkey can fire (`0x200000` has no reader found); whether health pickups also refuse `0x100000`; what slot 18 is.
 - LMS: whether a spectator's attack press does anything outside the game mode (spectator camera cycling); what slots 29/30 gate.
 - Whether every damage path goes through `0x23a090` (hitscan, melee, explosions); a teammate hit by a path that bypasses it would take damage.
@@ -262,6 +281,11 @@ For bots (host): `gm` = `*0xbb7c18`, mode byte `.data` `0xbb7c09` == 3. Who is i
 | `kexFragTagPickup::OnTouch` (slot 16) | `0x27af20` | monkey only | candidate |
 | `sv_fraglimit` cvar (-> `gm+0x1c`) | `.data` `0xba3650` | registration `0x11e90`, default `"20"` | candidate |
 | DM win check (frag limit, time) | `0x32c7f0` | Ghidra | candidate |
+| `kexGameModeInstaGib` vtable (Insta Rok, mode 6) | `0x8ab778` | RTTI; slot 7 `$mp_insta_rok` | candidate |
+| InstaGib `Respawn` (35): weapon 10 only, health 1.0 | `0x330f50` | Ghidra | candidate |
+| InstaGib `OnKill` (17) / join (20) / `PlayerBeginLevel` (21) / respawn on press (27) | `0x330ac0` / `0x330cb0` / `0x330ce0` / `0x331380` | vtable slots | candidate |
+| ammo consume primary / alt (none in mode 6) | `0x379b60` / `0x379c10` | `cmp [0xbb7c09], 6` | candidate |
+| `kexGameModeSurvival` vtable (Raptor Fest, mode 7) / `kexGameModeRNG` (Rok Mix, mode 5) | `0x8ad030` / `0x8abe78` | slot 7 `$mp_raptorfest` / `$mp_rok_mix` | candidate |
 | game mode byte (`sv_gamemode`) | `.data` `0xbb7c09` (`game+0x14129`) | `0x24db07` | candidate |
 | `SetViewport(kexPlayer*)` | `0x37aec0` | `r_verticalsplitscreen` | candidate |
 | `kexPlayLoop::Start` / `Draw` | `0x280500` / `0x280c40` | `g_pRenderView[pnum]` assert, view loop | candidate |

@@ -32,7 +32,7 @@ All `kexComponent < kex3Object < kexObject`, attached to actors through `Begin_C
 
 ## Game modes
 
-`kexGameMode` (40 virtuals) with `kexGameModeSP` and `kexGameModeNetwork`; network modes: `kexGameModeDM`, `kexGameModeTDM`, `kexGameModeFragTag`, `kexGameModeLMS`, `kexGameModeInstaGib`, `kexGameModeSurvival`, `kexGameModeRNG`. Which UI name each carries (Raptor-Fest, InstaRok) is open.
+`kexGameMode` (40 virtuals) with `kexGameModeSP` and `kexGameModeNetwork`; network modes: `kexGameModeDM`, `kexGameModeTDM`, `kexGameModeFragTag`, `kexGameModeLMS`, `kexGameModeInstaGib`, `kexGameModeSurvival`, `kexGameModeRNG`. `sv_gamemode` 5 Rok Mix is `kexGameModeRNG`, 6 Insta Rok `kexGameModeInstaGib`, 7 Raptor Fest `kexGameModeSurvival` (candidate, [players.md](players.md#instarok)).
 
 ## Lobbies
 
