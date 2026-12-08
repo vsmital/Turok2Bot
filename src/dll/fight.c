@@ -101,7 +101,7 @@ static int pick_enemy(int id, uint8_t *pup, int current, float fov)
 	float bd = 1e30f, yaw = *(float *)(pup + ACT_YAW), *o = (float *)(pup + ACT_ORIGIN);
 
 	for (int k = 0; k < MAX_PLAYERS; k++) {
-		uint8_t *e = k == id ? NULL : alive_puppet(k);
+		uint8_t *e = k == id || t2b_teammates(id, k) ? NULL : alive_puppet(k);
 		float d, *eo, off;
 
 		if (!e)

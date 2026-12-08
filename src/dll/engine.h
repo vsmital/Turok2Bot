@@ -44,6 +44,7 @@
 #define PL_STATE 0x110 /* int: 0 absent, 1 joined, 3 in game */
 #define PL_PUPPET 0x118 /* kexPuppet * */
 #define PL_PRESENT 0x3a2 /* uint8 */
+#define PL_TEAM 0x190 /* int: -1 none, 0 red, 1 blue */
 #define PL_WEAPONS 0x198 /* weapon entries, one per weaponInfo def */
 #define PL_WEAPON_COUNT 0x1a4
 #define PL_WEAPON 0x1b0 /* int: current weapon index */
@@ -68,6 +69,7 @@
 #define CF_SIGHT 0x10400u /* POLYCOLLISION | NOBACKFACECULLING: world and actors, as AI sight */
 #define RVA_VT_GAMEMODE_SP 0x8acd40u
 #define GM_PLAYER_JOINED 20 /* kexGameMode vfunc (gm, id): what a remote joiner gets */
+#define GM_IS_TEAM_GAME 36 /* kexGameMode vfunc bool (gm): TDM only */
 
 /* Multiplayer lobby (Documentation/engine/players.md#split-screen-players-in-network-games) */
 #define RVA_MULTI_MANAGER 0xc65b08u /* kexMultiplayerManager * */
@@ -161,6 +163,7 @@ uint8_t *t2b_player(int id);
 /* fight.c */
 int t2b_fight(int id, uint8_t *p, uint8_t *pup, unsigned n);
 void t2b_fight_reset(int id);
+int t2b_teammates(int a, int b);
 int t2b_fight_recent(int id, unsigned n);
 int t2b_fight_lost(int id, float out[3]);
 void t2b_fight_weapon(int id, uint8_t *p, unsigned n);

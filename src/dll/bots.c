@@ -28,6 +28,16 @@ static void *game_mode(void)
 	return *(void **)(game() + GAME_MODE);
 }
 
+/* Same team in a team game; the engine then blocks damage between them. */
+int t2b_teammates(int a, int b)
+{
+	void *gm = game_mode();
+	int ta = *(int *)(t2b_player(a) + PL_TEAM);
+
+	return gm && ((char (*)(void *))VSLOT(gm, GM_IS_TEAM_GAME * 8))(gm) && ta >= 0 &&
+	       ta == *(int *)(t2b_player(b) + PL_TEAM);
+}
+
 #define PATH_MAX 2048
 
 typedef struct {
@@ -503,8 +513,8 @@ int t2b_bot_add(void)
 	/* Level start gives every id a puppet; only the game mode's join spawns it (state 3). */
 	if (*(int *)(p + PL_STATE) != 3) {
 		((void (*)(void *, int))VSLOT(gm, GM_PLAYER_JOINED * 8))(gm, id);
-		t2b_log("bot add: game mode %p joined %d: state %d puppet %p", gm, id,
-		        *(int *)(p + PL_STATE), *(void **)(p + PL_PUPPET));
+		t2b_log("bot add: game mode %p joined %d: state %d puppet %p team %d", gm, id,
+		        *(int *)(p + PL_STATE), *(void **)(p + PL_PUPPET), *(int *)(p + PL_TEAM));
 	}
 	announce(p, id);
 	return ++g_added;

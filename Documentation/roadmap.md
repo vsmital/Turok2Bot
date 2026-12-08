@@ -9,7 +9,7 @@ Only the user accepts a milestone. A lot is done when its check has run, not whe
 | M2 | One puppet bot: an extra local player driven by synthesized input, no viewport | P2-P4 work; P5 parked until a second machine or Steam account is available |
 | M3 | Navigation: routes from the engine's pathfinder, followed by inputs | N5 parked with open items |
 | M4 | Deathmatch brain: sight, aim, fire, weapon choice, items, respawn | D1-D5 work, awaiting acceptance |
-| M5 | Other modes (TDM, Frag Tag, LMS, InstaRok, Raptor-Fest), map rotation, skill levels | |
+| M5 | Other modes (TDM, Frag Tag, LMS, InstaRok, Raptor-Fest), map rotation, skill levels | TDM works, awaiting acceptance |
 | M6 | Hosting with bots in a private online lobby; package and release | |
 
 ## M1 loader
@@ -69,3 +69,7 @@ D5: twice a second the object list is scanned for weapon, ammo, health and life-
 After D5: a roaming bot re-checks pickups every 2 s and turns aside for one worth 100 or more (health when below 50, a top weapon it lacks): in 3 minutes bots at 10-25 health detoured to health 1-6 times each. Bots lead targets by projectile flight time ([projectiles](engine/projectiles.md); target velocity smoothed over ~10 tics, gravity drop for grenades and bows). Three 3-minute runs with 3 bots (`T2B_NOLEAD=1` turns leading off): damage within 1 s of a burst per burst 7.4 and 6.8 with leading, 6.6 without; total damage 3884 and 3737 against 4772, kills 48, 47, 48. Most projectiles fly 12 000-41 000 units/s, so a target moves about a body width during the flight at 1000 units: no measurable gain, kept for the slow weapons (grenades, rockets, Plasma_MP).
 
 D6-D7 (`src/dll/skill.c`, [getting started](getting_started.md#bots)): five skill levels set reaction time, a wandering aim error, turn rate, fire cone, field of view for noticing new enemies, leading, strafing and detours; every value can be overridden per level in the ini, and each bot slot can have its own level. In a fight a bot strafes across the enemy's line, switching side every 0.4-1.2 s, backs off under 250 and adds the strafe to its route beyond 700; a step is taken only into its own or a walkable neighbouring region (two steps at most) with no hazard, no learned death spot and no drop over 48, else the other side, else steering's move. Fighting no longer counts as stuck. 5 minutes, one bot each at levels 1, 5 and 3: 11, 23 and 16 kills, 20, 5 and 10 deaths. N64 Vulcan's Forge, 3 bots at level 4 for 3 minutes, strafing on/off: 10/9 deaths, 5/3 of them in Damage regions, 3/4 in fights; both runs show the same Vulcan navigation traps (bots left with 8 and 24 reachable regions), so strafing adds no measurable falls.
+
+## M5 other modes
+
+State 2026-12-08: Team Rok Match (TDM). The engine puts each bot joining mid-match on the smaller team and blocks damage between teammates, so bots only had to stop targeting their own team (`t2b_teammates`, [players](engine/players.md#teams)). 3 bots for 3 minutes on N64 Endangered Species: before the change they fired at teammates without effect; after it, every bot fought only the other team. Bots do not yet play for the team (no grouping, no score awareness). Frag Tag, Last Man Standing, InstaRok and Raptor-Fest are not started.

@@ -28,7 +28,7 @@ Iterate all players: `for id in 0..15: p = game+0x14228+id*0x3a8`, present when 
 | `+0x120` | int | player id | `PlayerNumber` `0x23fdb0` |
 | `+0x128` | `kexStr` | name (`playername` lobby key) | `PlayerName` `0x378ac0`; `0x268630` copies `playername` |
 | `+0x150` | `kexStr` | skin | `PlayerSkin` `0x23fdc0` |
-| `+0x190` | int | team | `Team` `0x20e330` |
+| `+0x190` | int | team: -1 none, 0 red, 1 blue ([Teams](#teams)) | `Team` `0x20e330`; enum strings `0x37d8f0`; written only by `SetTeam` `0x378ad0` and the init `0x3781c0` (-1) |
 | `+0x1d9` | bool | `g_autoswitchnewweapon` | `0x268630`, `0x251ed0` |
 | `+0x200` | `kexRenderView *` | this player's view; `== g_pRenderView[id]` (`.data` `0xbc6df0`, 16 pointers); view `+0x60` camera origin | `kexPlayLoop::Draw` `0x280c40`; `0x249660` reads `+0x60..0x68` |
 | `+0x230..+0x23c` | int x4 | viewport x, y, w, h | `0x37aec0` writes them |
@@ -36,7 +36,7 @@ Iterate all players: `for id in 0..15: p = game+0x14228+id*0x3a8`, present when 
 | `+0x3a1` | bool | spawn-pending flag read by `PlayerBeginLevel` (meaning open) | `0x32d0e0` |
 | `+0x3a2` | bool | present in the match | set by join `0x268630`/`0x26e650`, cleared by leave `0x268f50` |
 
-Score, frags, deaths: not found on `kexPlayer`. `SetPlayerActiveInGame` zeroes `+0x1b4` (= -1), `+0x1bc`, `+0x1e4..+0x1fb`, `+0x208` (likely per-life stats); the scoreboard `0x261c50` reads frags/deaths from its own 0x30-byte rows (`+0xc`, `+0x10`).
+Score, frags, deaths: frags `+0x390`, deaths `+0x394` in TDM ([Teams](#teams)). `SetPlayerActiveInGame` zeroes `+0x1b4` (= -1), `+0x1bc`, `+0x1e4..+0x1fb`, `+0x208` (likely per-life stats); the scoreboard `0x261c50` reads frags/deaths from its own 0x30-byte rows (`+0xc`, `+0x10`).
 
 ## kexPuppet / kexActor fields
 
@@ -127,8 +127,32 @@ Lobby driver vtables (`kexMultiplayerLobbyDriver`, 39 slots): `localLobbyDriver`
 
 Consequence: a host's mid-match `addlocalplayer` in a LAN game creates a host lobby entry that no client hears about and fires no event 0, so the host has no `kexPlayer` for it unless the caller makes one (run 2026-12-08); unverified beyond that: in either driver remote clients get no message 7, so they have no `kexPlayer` (name, scoreboard) for it. Clients that join later get it through the welcome list and the message-7 loop over present ids. The puppet may still reach clients as a NetObj in the snapshot. In PlayFab the add needs a PlayFab-authenticated user for the slot and a failure takes the lobby down.
 
+## Teams
+
+`kexGameModeTDM` (Team Rok Match, `sv_gamemode` 2) vtable `0x8ad350`. Against `kexGameModeDM` (`0x8ab210`) it overrides slots 0, 1 (dtor), 6, 7 (name `$mp_team_rok_match`), 9 (tick `0x347680`), 12 (reset `0x3475d0`), 14 (`FindPlayerStart` `0x347790`), 17 (`OnKill` `0x347f20`), 20 (join `0x348330`), 21 (`PlayerBeginLevel` `0x3483e0`), 26 (`0x348550`), 27 (respawn on press `0x3494b0`), 35 (`Respawn(gm, id, spot)` `0x349120`), 36 (`IsTeamGame`: `0x56c50` returns 1; every other mode `0x276d0` returns 0) and 37 (`ChangeTeam(gm, id, team)` `0x348660`; base slot is a no-op). All `candidate` (Ghidra/capstone reads, no run).
+
+| Fact | Evidence | Status |
+|---|---|---|
+| Team values: -1 `TEAM_NILL`, 0 `TEAM_RED`, 1 `TEAM_BLUE`, other `TEAM_INVALID` | formatter `0x37d8f0` (`cmp -1`, `test`, `cmp 1`); `ChangeTeam` prints `$mp_player_change_red` for 0, `_blue` for 1; host and bots read 0 and 1 (run 2026-12-08, Team Rok Match, 3 bots) | confirmed |
+| `SetTeam(kexPlayer*, team)` `0x378ad0`: writes `+0x190`; if the player is local (`game` slot 44 >= 0) also calls the lobby driver slot 16 (`IsTeamGame`, host) and slot 17 (`localnum`, team as `"{}"`): PlayFab `0x1ece50` sets member key `team`, LAN/local drivers no-op (`0x2a0f0`). No colour, no network message | Ghidra `0x378ad0`; vtables `0x84ebb0`/`0x850320`/`0x897800` | candidate |
+| Join (slot 20 `0x348330`): `0x335310` (state 3, frags/deaths zeroed, `SetTeam(-1)` on host/offline), then on a host broadcasts message `0x23` and spawns through `0x349580` -> `Respawn` | Ghidra | candidate |
+| `Respawn` `0x349120` (host/offline): team not 0/1 -> `AutoAssign` `0x348f80`; team 0/1 with `sv_forcebalanceteams` != 0 and in-game red/blue counts differing by >= 2 -> `AutoAssign` too. Then picks a spawn (`0x347970`: farthest from in-game living enemies, teammates ignored), applies team colour `0x347460` | disasm `0x3491ed..0x349340`; bots joined mid-match came out 2 against 2 (run 2026-12-08, Team Rok Match, 3 bots) | confirmed |
+| `AutoAssign(gm, id)` `0x348f80`: counts in-game (state 3) players per team, puts `id` on the smaller team (tie: random), `SetTeam`, on a host broadcasts `0x23` | Ghidra | candidate |
+| `sv_forcebalanceteams` cvar at `.data` `0xbd1620`, default `"1"` (lobby option `$mp_lobby_forceteams`, "Auto Balanced Teams") | registration `0x1cf50` | candidate |
+| `ChangeTeam(gm, id, team)` slot 37 `0x348660`: id <= 15, team 0/1 only. Network client: sends message `0x24 {id, team}` for its own local ids. Host/offline: with `sv_forcebalanceteams` refuses when the change leaves counts >= 2 apart (`You cannot unbalance teams...` printed locally if `IsLocalPlayerID(id)`, else sent to the player's lobby entry); else announces the change, `SetTeam`, broadcasts `0x23` and the chat line, and respawns the player (`0x349580`). Host handler of `0x24`: `0x2714a0`; team menu: `0x36eef0`/`0x36ef30` | Ghidra | candidate |
+| Message `0x23 {u8 id, u32 team}` built by `0x26bb30(id, team)` and sent with `0x269250`; clients apply it in `0x2713b0` (`SetTeam(GetPlayer(id), team)`). Message 7 also carries `+0x190` and `0x26e650` calls `SetTeam` | Ghidra, xrefs to `0x378ad0` | candidate |
+| Team colour `0x347460(player, team)`: puppet `+0x98` = 0, `+0xa0`/`+0xa8` = colour table `0x9f05b8` (red) or `0x9f0590` (blue), `+0x134` = 1, fires `_eventPlayerColour`; team outside 0/1 clears `+0x134`. Called only from `Respawn` and `PlayerBeginLevel` | Ghidra; xrefs | candidate |
+| Friendly fire is off in TDM, with no cvar: the damage function `0x23a090` (victim, inflictor, ...; applies damage via `0x221490` -> victim slot 14) returns early when `IsTeamGame()`, the victim is a puppet, the attacker (inflictor's owner `+0x90`, or the inflictor itself, a puppet) has a `kexPlayer`, and both teams are >= 0 and equal. Self-damage is filtered the same way. Two puppet effect handlers (`0x383d50`, `0x383f90`, registered by puppet slot 31 `0x388570`) and auto-aim tracking `0x2864e0` also skip same-team sources | disasm `0x23a1fd..0x23a21e`, `0x383e0a`, `0x384005`; bots firing at teammates left them at 100 health (run 2026-12-08, Team Rok Match, 3 bots) | confirmed |
+| Teammate test (engine idiom, no helper function): `gm->vfunc[36](gm)` (`+0x120`, `gm` = `*0xbb7c18`) && `a+0x190 >= 0` && `a+0x190 == b+0x190` | `0x23a090`; HUD `0x260150` keys colours off the same test; `t2b_teammates` in `src/dll/bots.c` uses it, and bots then fought only the other team (run 2026-12-08, Team Rok Match, 3 bots) | confirmed |
+| Team scores: `gm+0x68` int[2] (red, blue). `OnKill` `0x347f20` (host): killer `+0x390` += 1 and its team += 1; suicide: `+0x390` -= 1 and own team -= 1; victim `+0x394` += 1. Win check `0x347bb0`: team score >= `gm+0x1c` (limit) or time `gm+0x18` >= `gm+0x24` -> `0x347c60(gm, 0/1/-1)`. Reset by slot 12 `0x3475d0` | Ghidra | candidate |
+| Survival's `Respawn` (`0x3463d0`, vtable `0x8ad030` slot 35) sets every player to team 0; its `IsTeamGame` is false, so no filtering | Ghidra; `.rdata` `0x8ad148` | candidate |
+
+For a bot on a chosen team (host): after `gameMode->vfunc[20](gm, id)` (which assigns the smaller team and spawns), call `gameMode->vfunc[37](gm, id, team)`; with `sv_forcebalanceteams` 1 it refuses an unbalancing move. Writing `+0x190` alone leaves the colour stale until the next respawn, tells no client, and the next `Respawn` overrides it when teams are unbalanced (or if it is not 0/1). Setting it before `vfunc[20]` is useless: join resets it to -1.
+
 ## Open
 
+- Whether every damage path goes through `0x23a090` (hitscan, melee, explosions); a teammate hit by a path that bypasses it would take damage.
+- What `ChangeTeam`'s refusal message does when sent to a host-local bot's lobby entry.
 - Whether a puppet whose `kexPlayer` is absent on a client is drawn there from the snapshot; whether `0x274130` skips NetObjs of puppets in state 0.
 - Whether clients accept message 7 for a host-local id (`0x26e650` takes any id; it sets local mapping only for the client's own local entries): needs a second machine.
 - What PlayFab entity `user_svc` gives a secondary split-screen slot on Steam (guest / custom id?).
@@ -167,6 +191,18 @@ Consequence: a host's mid-match `addlocalplayer` in a LAN game creates a host lo
 | `kexGameModeDM::FindPlayerStart` (vfunc 14) | `0x32c480` | its log strings | candidate |
 | `kexGameModeDM` vfunc 20 (player joined) | `0x32d0b0` | `0x335310` + `0x32d800` | candidate |
 | `kexGameModeDM` vfunc 21 (`PlayerBeginLevel`) | `0x32d0e0` | called per id by `kexPlayLoop::Start` | candidate |
+| `kexGameModeTDM` vtable | `0x8ad350` | RTTI | candidate |
+| TDM vfunc 20 (join) / 21 (`PlayerBeginLevel`) | `0x348330` / `0x3483e0` | vtable slots | candidate |
+| TDM vfunc 35 `Respawn(gm, id, spot)` | `0x349120` | auto-assign, colour | candidate |
+| TDM vfunc 36 `IsTeamGame` (true) / others (false) | `0x56c50` / `0x276d0` | `mov al,1` / `xor al,al` | candidate |
+| TDM vfunc 37 `ChangeTeam(gm, id, team)` | `0x348660` | `sv_forcebalanceteams` message | candidate |
+| TDM vfunc 17 `OnKill` | `0x347f20` | team score `gm+0x68` | candidate |
+| `SetTeam(kexPlayer*, team)` | `0x378ad0` | writes `+0x190` | candidate |
+| TDM `AutoAssign(gm, id)` | `0x348f80` | smaller team | candidate |
+| team colour `(kexPlayer*, team)` | `0x347460` | `_eventPlayerColour` | candidate |
+| team message `0x23` builder `(id, team)` / client handler | `0x26bb30` / `0x2713b0` | Ghidra | candidate |
+| damage with team filter | `0x23a090` | `IsTeamGame` + `+0x190` compare | candidate |
+| `sv_forcebalanceteams` cvar | `.data` `0xbd1620` | registration `0x1cf50`, default `"1"` | candidate |
 | `SetViewport(kexPlayer*)` | `0x37aec0` | `r_verticalsplitscreen` | candidate |
 | `kexPlayLoop::Start` / `Draw` | `0x280500` / `0x280c40` | `g_pRenderView[pnum]` assert, view loop | candidate |
 | players array | `.data` `0xbb7d08` (`game+0x14228`) | stride `0x3a8`, 16 | candidate |
