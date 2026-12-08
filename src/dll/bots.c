@@ -80,6 +80,7 @@ typedef struct {
 	int path_len, path_pos;
 	unsigned off_path; /* tics outside the next few path regions */
 	unsigned jump_tics; /* tics left to hold jump */
+	unsigned item_refusals, item_pause; /* unreachable pickups in a row; no pickup goals before item_pause */
 	float hist[3][3]; /* origin each of the last 3 seconds */
 	float prev_pos[3]; /* last tic's origin and region, to spot teleports */
 	int prev_region;
@@ -137,12 +138,19 @@ static int random_goal(float out[3])
 }
 
 /* T2B_GOAL="x y z": always this goal, to reproduce a route. */
-static int fixed_goal(float out[3])
+/* T2B_GOAL="x y z[;x y z...]": the points in turn, one per goal. */
+static int fixed_goal(unsigned k, float out[3])
 {
-	char v[64];
+	char v[256], *p = v;
+	int count = 1;
 
-	return GetEnvironmentVariableA("T2B_GOAL", v, sizeof v) &&
-	       sscanf_s(v, "%f %f %f", &out[0], &out[1], &out[2]) == 3;
+	if (!GetEnvironmentVariableA("T2B_GOAL", v, sizeof v))
+		return 0;
+	for (char *q = v; *q; q++)
+		count += *q == ';';
+	for (k %= (unsigned)count; k; k--)
+		p = strchr(p, ';') + 1;
+	return sscanf_s(p, "%f %f %f", &out[0], &out[1], &out[2]) == 3;
 }
 
 static void drop_goal(int id, bot_nav_t *nv, const char *why)
@@ -154,7 +162,14 @@ static void drop_goal(int id, bot_nav_t *nv, const char *why)
 	nv->dropped++;
 	nv->have_goal = 0;
 	nv->stuck = 0;
-	t2b_log("bot %d: goal (%.0f %.0f %.0f) dropped: %s", id, nv->goal[0], nv->goal[1], nv->goal[2], why);
+	t2b_log("bot %d: goal (%.0f %.0f %.0f) dropped: %s, at path step %d of %d", id, nv->goal[0], nv->goal[1], nv->goal[2], why,
+	        nv->path_pos, nv->path_len);
+	for (int k = nv->path_pos; k < nv->path_len && k < nv->path_pos + 3; k++) {
+		char d[200];
+
+		t2b_nav_describe(nv->path[k], d, sizeof d);
+		t2b_log("  step %d: %s", k, d);
+	}
 }
 
 static int replan(bot_nav_t *nv, int cur)
@@ -163,6 +178,41 @@ static int replan(bot_nav_t *nv, int cur)
 	nv->path_pos = 0;
 	nv->off_path = 0;
 	return nv->path_len;
+}
+
+/* In water forward follows pitch: look at the next point. Jump rises underwater; at the surface a fresh
+ * jump press leaves the water, so the hold in jump_tics lapses one tic before each new press. */
+static void swim(int id, bot_nav_t *nv, uint8_t *p, uint8_t *pup, const float target[3], unsigned n)
+{
+	unsigned mode = *(uint16_t *)(pup + PUP_MODE);
+	float *pos = (float *)(pup + ACT_ORIGIN), pitch = *(float *)(pup + ACT_PITCH), want = 0.0f;
+	float h = dist2d(pos, target), dz = target[2] - pos[2], air = *(float *)(pup + PUP_AIR);
+
+	if (mode != 3 && mode != 4) {
+		*(float *)(p + CMD_PITCH) = clampf(-pitch, 0.05f);
+		return;
+	}
+	if (mode == 4) {
+		if (air > 30.0f)
+			dz = 1000.0f; /* surface before drowning */
+		want = -atan2f(dz, h > 1.0f ? h : 1.0f);
+		if (dz > 32.0f)
+			*(uint16_t *)(p + CMD_BUTTONS) |= BTN_JUMP;
+	} else if (dz < -64.0f) {
+		want = -atan2f(dz, h > 1.0f ? h : 1.0f);
+	} else if (dz > 16.0f && h < 192.0f && !nv->jump_tics) {
+		nv->jump_tics = 16;
+	}
+	want = clampf(want, 1.2f);
+	*(float *)(p + CMD_PITCH) = clampf(want - pitch, 0.1f);
+	if (n % 60 == 0) {
+		uint8_t *wc = *(uint8_t **)(pup + ACT_WORLD), *mc = *(uint8_t **)(pup + ACT_MOVEMENT), *r = wc ? *(uint8_t **)(wc + WC_REGION) : NULL, *set = r ? *(uint8_t **)(r + 0x18) : NULL;
+		float *v = mc ? (float *)(mc + MOVE_VELOCITY) : NULL;
+
+		t2b_log("bot %d: swim mode %u level %d z %.0f surface %.0f vel (%.2f %.2f %.2f) air %.1f; target dz %.0f h %.0f pitch %.2f want %.2f",
+		        id, mode, wc ? *(int *)(wc + WC_WATER_LEVEL) : -1, pos[2], set ? *(float *)(set + SET_SURFACE) : 0.0f,
+		        v ? v[0] : 0.0f, v ? v[1] : 0.0f, v ? v[2] : 0.0f, air, dz, h, pitch, want);
+	}
 }
 
 /* Roam region centroids (or chase the host) along a planned region path: turn toward the next
@@ -216,10 +266,10 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 		float worth = 0.0f;
 		int item = 0, hunt = 0, monkey = t2b_monkey();
 
-		if (!fixed_goal(nv->goal)) {
+		if (!fixed_goal(nv->reached + nv->dropped, nv->goal)) {
 			/* Frag Tag scores only at the talisman and on the monkey: hunt before pickups. */
 			hunt = monkey >= 0 && hunt_goal(id, nv->goal);
-			if (!hunt && monkey != id)
+			if (!hunt && monkey != id && n >= nv->item_pause)
 				item = t2b_item_goal(id, nv->skip_tic && n - nv->skip_tic < 600 ? nv->skip : NULL, nv->goal, &worth);
 			/* No pickups lie in the level (Last Turok Standing): go after the nearest living enemy. */
 			if (!hunt && !item)
@@ -232,9 +282,15 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 			if (item) {
 				memcpy(nv->skip, nv->goal, sizeof nv->skip);
 				nv->skip_tic = n;
+				if (++nv->item_refusals >= 8) {
+					nv->item_refusals = 0;
+					nv->item_pause = n + 300;
+				}
 			}
 			return;
 		}
+		if (item)
+			nv->item_refusals = 0;
 		nv->item_goal = item;
 		nv->hunt = hunt;
 		if (item)
@@ -333,6 +389,7 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 		    dist2d(pos, edge) < 48.0f)
 			nv->jump_tics = 16;
 	}
+	swim(id, nv, p, pup, target, n);
 	if (nv->jump_tics && --nv->jump_tics)
 		*(uint16_t *)(p + CMD_BUTTONS) |= BTN_JUMP;
 	if (nv->stuck >= 2 && n % 60 == 0) {

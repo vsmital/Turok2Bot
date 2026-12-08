@@ -12,7 +12,7 @@ A level's walkable space is a mesh of **triangles** (regions), held by the stati
 | `+0x20` | u16 | region flags (from the file record `+2`; bit meanings as set `+0` low 16 bits, [flags](#region-and-set-flags)) |
 | `+0x28`, `+0x30`, `+0x38` | `float *` | the 3 vertices (`x, y` position, `z` floor height, `w` ceiling height); centroid = mean of `x, y, z` |
 | `+0x40` + i·0x28 | edge | edge i: 2D endpoints, direction, inward normal at `+0x10/+0x14` |
-| `+0xb8` + i·8 | `region *` | neighbour across edge i; null = wall (or a sector bridge) |
+| `+0xb8` + i·8 | `region *` | neighbour across the edge from vertex (i+2)%3 to vertex i; null = wall (or a sector bridge). Edge order confirmed by run 2026-12-08 (City-4 regions 44->125, 26->2: shared vertices) |
 | `+0xd0` + i·0x10 | plane | edge plane i |
 | `+0x100` | plane | floor plane `nx, ny, nz, d` (from `x, y, z`); `Region_FloorZ` `0x20e9d0` |
 | `+0x110` | plane | ceiling plane (from `x, y, w`); `Region_CeilZ` `0x219e80` |
@@ -333,6 +333,14 @@ One bot roaming for 3 minutes per map, as in the `FindPath` series above; logs `
 
 - Goals now spread over the whole map, so fewer are reached on the large maps; the 30 s drops on Experimentata, Marshes-5 and City-5 come with 1-2 s stuck and over 54 000 travelled: routes longer than the timeout.
 - **One-way drops.** On H2 Whoa!, Escheria and Lair of Oblivion the bot dropped into an area the planner cannot leave (49, 74 and 7 regions). H2's is enclosed by Wall regions rising 308. Lair's is refused partly wrongly: 525 (z 37/38/40) to 526 (z 11/38/37) reads "too high", although no point of 526 lies more than 1 above 525. Its 57 goals all lie inside those 7 regions.
-- **Water.** On City-4 the bot sank to the floor of a pool (region 74, flag Water, floor -1536) whose way out is a Climb wall (region 15, set Ladder) up to -1229, and stayed motionless there for 90 s: the bot does not swim.
+- **Water.** On City-4 the bot sank to the floor of a pool (region 74, flag Water, floor -1536) whose way out is a Climb wall (region 15, set Ladder) up to -1229, and stayed motionless there for 90 s: the bot does not swim (fixed: [swimming](#runs-2026-12-08-swimming)).
 - **Ladders.** On Moonlit Mayhem the bot stood at the foot of region 323 (flags 0x8058, set Ladder, 0 to 310) from 120 s on without climbing it.
 
+
+## Runs (2026-12-08, swimming)
+
+Logs in `out/runs/20261208-swim/`.
+
+- **Edge order.** Neighbour `i` lies across the edge from vertex (i+2)%3 to vertex i (City-4: region 44's link 2 shares its v1-v2, region 26's link 0 its v2-v0). The step test had measured edge (i, i+1), so ramps meeting a floor at their top read as "too high": City-4's start area reached 130 of 1240 regions, now 1123; Lair 809 of 866 (was 366).
+- **Swimming.** In water (puppet mode 3 or 4) a bot pitches toward its next point, holds jump to rise when it lies above, and at the surface releases jump one tic and presses it to leave. On City-4 with goals alternating between the pool floor (-1536) and the floor above (`T2B_GOAL`), one bot made 29 trips in 4 minutes with no goal dropped; each climb out of the pool took 4-6 s. A 4-minute roam with 3 bots: stuck 24, 3 and 5 s.
+- **Climb walls.** On Lair the bot stalled up to 15 s at the foot of Climb wall region 288 (flags 0x18, 317 to 625) before the stuck jump got it climbing; on City-4 Ladder wall region 146 (-307 to 0) cost three 30 s goal timeouts.

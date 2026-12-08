@@ -135,6 +135,11 @@
 #define CLASS_PARENT 0x20
 #define ACT_PLATFORM 0x1b0 /* kexPlatformComponent * */
 #define ACT_MODESTATE 0x1b8
+#define PUP_MODE 0x3a0 /* u16: 3 swimming at the surface, 4 underwater */
+#define PUP_AIR 0x268 /* float: seconds underwater; drowning past 40 */
+#define WC_WATER_LEVEL 0xc0 /* int: 3 under, 2 surface, 1 out, 0 no water */
+#define WC_REGION 0x68 /* region *; its set pointer at +0x18 */
+#define SET_SURFACE 0x20 /* float: water surface height */
 #define MS_MODE 0x7c /* platform: 0 at start, 1 moving to end, 2 at end, 3 returning */
 #define RVA_VT_PLATFORM 0x8a98f8u
 #define PLAT_TYPE 0x6c /* collisionType: 0 moves its regions, 1 cylinder, 2 box */

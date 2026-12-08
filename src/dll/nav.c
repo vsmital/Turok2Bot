@@ -300,6 +300,7 @@ static int climbable(const uint8_t *r)
 }
 
 static const char *g_why; /* why can_step last refused */
+static float g_rise;
 
 /* Can a walker go from a into its neighbour b across a's edge e? 0 no, 1 walking, 2 with a jump. */
 static int can_step(const uint8_t *a, int e, const uint8_t *b)
@@ -323,13 +324,14 @@ static int can_step(const uint8_t *a, int e, const uint8_t *b)
 			return 1;
 		rise = max_z(b) - (steep(a) ? min_z(a) : ca[2]);
 	} else {
-		mx = (vert(a, e)[0] + vert(a, (e + 1) % 3)[0]) / 2.0f;
-		my = (vert(a, e)[1] + vert(a, (e + 1) % 3)[1]) / 2.0f;
+		mx = (vert(a, (e + 2) % 3)[0] + vert(a, e)[0]) / 2.0f;
+		my = (vert(a, (e + 2) % 3)[1] + vert(a, e)[1]) / 2.0f;
 		rise = floor_at(b, mx, my) - (steep(a) ? max_z(a) : floor_at(a, mx, my));
 		/* No point of b lies higher than its top vertex, none of a lower than its bottom one. */
 		rise = fminf(rise, max_z(b) - min_z(a));
 	}
 	g_why = "too high";
+	g_rise = rise;
 	return rise <= MAX_STEP ? 1 : rise <= JUMP_STEP ? 2 : 0;
 }
 
@@ -341,7 +343,7 @@ int t2b_nav_jump_edge(int ia, int ib, float mid[3])
 	for (int e = 0; e < 3; e++)
 		if (*(uint8_t **)(a + 0xb8 + 8 * e) == b) {
 			for (int k = 0; k < 3; k++)
-				mid[k] = (vert(a, e)[k] + vert(a, (e + 1) % 3)[k]) / 2.0f;
+				mid[k] = (vert(a, (e + 2) % 3)[k] + vert(a, e)[k]) / 2.0f;
 			return can_step(a, e, b) == 2;
 		}
 	return 0;
@@ -612,7 +614,10 @@ void t2b_nav_explain(int from)
 				g_why = "?";
 			t2b_nav_describe(r, a, sizeof a);
 			t2b_nav_describe(nb, b, sizeof b);
-			t2b_log("explain: %s -> %s: %s", a, b, g_why);
+			t2b_log("explain: %s -> %s: %s (edge %d, rise %.0f)", a, b, g_why, e, g_rise);
+			for (int i = 0; i < 3; i++)
+				t2b_log("  v%d (%.0f %.0f %.0f) | (%.0f %.0f %.0f)", i, vert(ra, i)[0], vert(ra, i)[1], vert(ra, i)[2],
+				        vert(rb, i)[0], vert(rb, i)[1], vert(rb, i)[2]);
 			logged++;
 		}
 	}
