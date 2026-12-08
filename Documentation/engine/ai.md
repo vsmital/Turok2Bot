@@ -285,7 +285,7 @@ Open: the run observation that Harbor-9's teleporter regions carry set 0x4010004
 - Lifts ([Lifts](#lifts)): whether lift shafts share vertices with their wall regions; which `collisionType` the MP maps' lifts use; the mode-tick rate (time units of `moveTime` and the delays); a run reading `+0xd0`, `ms+0x7c` and the lift region's floor while a puppet rides. How the AI uses `EAIGF_CLIMBUP`/`EAIGF_DROPOFF`, and the player climb state's entry and inputs (see [Lifts, jumps and climbing](#lifts-jumps-and-climbing-partial)).
 - How the player's own movement treats a neighbour edge across a height step (`0x21bf60` skips regions whose lowest vertex is more than half the height above the mover).
 - H2 Whoa!: bots drop from the upper walkways into the ground floor during fights, though routes and strafes keep to the main area.
-- Routes longer than the 30 s goal timeout on the large maps (City-4).
+- City-4: the bot turns back at the top of the ramp from region 198 into 197 (z 258) on its way to the rooftop item at (-1331 -358 719).
 - `PathTarget()` (`kAITargetInfo &`, method `0x293c00`) and the AI's target modes from `0x2ef320` were not traced further.
 
 ## Run (2026-12-07)
@@ -382,3 +382,4 @@ Logs in `out/runs/20261208-swim/`.
 - **Climb walls as floors.** A step off a steep region lands at its foot (`can_step` measures the rise from the wall's lowest vertex), and a puppet the engine places on a non-climbable wall above its foot is put on the floor beside it. Aiming past the next points stops at a climb wall.
 - **Results, 3 minutes, 1 bot.** Lair 38 goals, 9 s stuck, 1 dropped; Escheria 25 goals, 4 s stuck, none dropped, never left the main area; City-4 5 goals, 3 s stuck, 3 dropped, all 30 s timeouts on routes of 35-53 regions (before: 5 goals in 4 minutes, 20 s stuck).
 - **H2 Whoa!** (no teleporters or jump pads) still loses bots to the ground floor in fights, about 9 times in 3 minutes with 3 bots, with strafing off as well; they leave the upper walkways across their edges (sets 0x40100040 to 0x40100008). Left open.
+- **Goal timeout.** A goal is dropped once its route has not shrunk for 15 s (or after 3 minutes), instead of after a fixed 30 s. City-4, 3 minutes: 7 goals, 2 dropped, 2 s stuck (5, 3 and 3 s before), routes of 39-52 regions finished in up to 26 s. Both drops were stalls: one at step 24 of 39, and one where the bot went up and down the ramp between regions 198 and 197 toward (-1331 -358 719), the goal dropped twice in the earlier run as well.

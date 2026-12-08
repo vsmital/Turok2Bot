@@ -68,6 +68,8 @@ typedef struct {
 	float goal[3]; /* roam goal: a region centroid */
 	int have_goal;
 	unsigned goal_tic; /* tic the goal was picked */
+	unsigned prog_goal_tic, prog_tic; /* goal the progress check tracks, tic of its last gain */
+	int best_left; /* fewest route regions left to that goal */
 	float last_pos[3]; /* for the stuck check */
 	unsigned stuck; /* seconds without progress */
 	unsigned reached, dropped, stuck_secs, refused, deaths, chases, items, detours; /* stats; refused: goals with no route */
@@ -411,16 +413,25 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 		}
 		return;
 	}
-	if (!g_follow && n - nv->goal_tic > 30 * 60) {
-		drop_goal(id, nv, "30 s");
-		return;
-	}
 	for (int k = nv->path_pos; k < nv->path_len && k < nv->path_pos + 32; k++)
 		if (nv->path[k] == cur) {
 			nv->path_pos = k;
 			nv->off_path = 0;
 			break;
 		}
+	/* Drop a goal once the route stops shrinking for 15 s, or after 3 minutes. */
+	if (nv->prog_goal_tic != nv->goal_tic) {
+		nv->prog_goal_tic = nv->goal_tic;
+		nv->prog_tic = n;
+		nv->best_left = nv->path_len - nv->path_pos;
+	} else if (nv->path[nv->path_pos] == cur && nv->path_len - nv->path_pos < nv->best_left) {
+		nv->best_left = nv->path_len - nv->path_pos;
+		nv->prog_tic = n;
+	}
+	if (!g_follow && (n - nv->prog_tic > 15 * 60 || n - nv->goal_tic > 180 * 60)) {
+		drop_goal(id, nv, n - nv->prog_tic > 15 * 60 ? "no progress for 15 s" : "180 s");
+		return;
+	}
 	if (nv->path[nv->path_pos] != cur && ++nv->off_path > 30 && !replan(nv, cur)) {
 		drop_goal(id, nv, "no route");
 		return;
