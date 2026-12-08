@@ -15,7 +15,7 @@ static void bot_cmd(void)
 		return;
 	}
 	if (!strcmp(sub, "add")) {
-		t2b_print("turok2bot: adding a local player (%d added so far)", t2b_bot_add());
+		t2b_print("turok2bot: adding a local player (%d bots in the match)", t2b_bot_add());
 		return;
 	}
 	if (!strcmp(sub, "status")) {

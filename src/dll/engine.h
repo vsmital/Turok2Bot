@@ -18,6 +18,10 @@
 #define RVA_VT_PLAYLOOP 0x89f848u /* kexPlayLoop vtable: the current loop while a map runs */
 #define GAME_CUR_LOOP 0x141d8u /* kexGameLoop * in kexTurokGame */
 #define RVA_COUNT_LOCAL_USERS 0x36f460u /* int (void): signed-in local users */
+#define RVA_VT_SIGNIN_STEAM 0x8902a8u /* kexSocialSignInSteam vtable */
+#define RVA_VT_SIGNIN_PLAYFAB 0x891308u
+#define VT_SIGNIN_USER_NAME 9 /* kexStr *(svc, kexStr *out, int localnum): "<name> (<localnum>)" past 0 */
+#define RVA_STR_ASSIGN 0x29460u /* kexStr *(kexStr *, const char *) */
 
 /* Per-local-player commands: 8 x 0x88 in .data, filled each tic inside kexTurokGame::Tick. */
 #define RVA_LOCAL_CMDS 0xbc69b0u

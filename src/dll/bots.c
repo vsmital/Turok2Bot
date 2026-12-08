@@ -4,7 +4,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-static int g_added;
 static int g_auto = -1; /* T2B_BOTS: local players to add after a map starts */
 static int g_is_bot[MAX_PLAYERS];
 static unsigned g_tics[MAX_PLAYERS];
@@ -12,6 +11,8 @@ static unsigned g_tics[MAX_PLAYERS];
 typedef void (*pass4_fn)(void *, void *, void *, void *);
 static pass4_fn g_orig_pre_world;
 static char (*g_orig_is_local_id)(void *, int);
+static void *(*g_orig_user_name[2])(void *, void *, int, void *);
+static unsigned g_bot_slots; /* local slots `bot add` signed in */
 
 static uint8_t *game(void)
 {
@@ -94,6 +95,20 @@ typedef struct {
 } bot_nav_t;
 
 static bot_nav_t g_nav[MAX_PLAYERS];
+
+/* Bots in the current match; a new match clears every player but the host, so forget those that left. */
+static int bots_present(void)
+{
+	int n = 0;
+
+	for (int id = 0; id < MAX_PLAYERS; id++)
+		if (g_is_bot[id] && !(g_is_bot[id] = *(uint8_t *)(t2b_player(id) + PL_PRESENT) != 0))
+			g_nav[id] = (bot_nav_t){.prev_region = -1};
+		else
+			n += g_is_bot[id];
+	return n;
+}
+
 static int g_follow = -1; /* T2B_FOLLOW=1 or `bot follow`: chase the host instead of roaming */
 
 void t2b_bots_follow(int on)
@@ -715,13 +730,40 @@ static char is_local_id_hook(void *game, int id)
 	return g_orig_is_local_id(game, id);
 }
 
+/* The lobby, the chat line and the scoreboard take a local slot's name from here. */
+static void *user_name(int k, void *svc, void *out, int slot, void *x)
+{
+	void *r = g_orig_user_name[k](svc, out, slot, x);
+	char n[16];
+
+	if (slot > 0 && slot < MAX_LOCALPLAYERS && (g_bot_slots >> slot & 1)) {
+		_snprintf_s(n, sizeof n, _TRUNCATE, "bot-%d", slot);
+		((void *(*)(void *, const char *))T2B_VA(RVA_STR_ASSIGN))(r, n);
+	}
+	return r;
+}
+
+static void *user_name_steam(void *svc, void *out, int slot, void *x)
+{
+	return user_name(0, svc, out, slot, x);
+}
+
+static void *user_name_playfab(void *svc, void *out, int slot, void *x)
+{
+	return user_name(1, svc, out, slot, x);
+}
+
 int t2b_bots_init(void)
 {
 	srand(GetTickCount());
 	return t2b_hook_call(SITE_PRE_WORLD, RVA_PRE_WORLD, (void *)pre_world_hook,
 	                     (void **)&g_orig_pre_world) &&
 	       t2b_hook_vtable(RVA_VT_TUROKGAME, VT_TUROKGAME_IS_LOCAL_ID, (void *)is_local_id_hook,
-	                       (void **)&g_orig_is_local_id);
+	                       (void **)&g_orig_is_local_id) &&
+	       t2b_hook_vtable(RVA_VT_SIGNIN_STEAM, VT_SIGNIN_USER_NAME, (void *)user_name_steam,
+	                       (void **)&g_orig_user_name[0]) &&
+	       t2b_hook_vtable(RVA_VT_SIGNIN_PLAYFAB, VT_SIGNIN_USER_NAME, (void *)user_name_playfab,
+	                       (void **)&g_orig_user_name[1]);
 }
 
 /* Network hosts: the LAN driver fires no join for a mid-match local player, so do what the local driver does.
@@ -770,11 +812,11 @@ int t2b_bot_add(void)
 	if (!gm || *(uintptr_t *)gm == (uintptr_t)T2B_VA(RVA_VT_GAMEMODE_SP)) {
 		t2b_log("bot add: not in a multiplayer game");
 		g_auto = 0;
-		return g_added;
+		return bots_present();
 	}
 	if (slot < 1 || slot >= MAX_LOCALPLAYERS) {
 		t2b_log("bot add: no free local slot (%d in use)", slot);
-		return g_added;
+		return bots_present();
 	}
 	/* T2B_BOT_FIRST_ID (test hook) starts the free-id search higher, as if remote players held the lower ids. */
 	if (GetEnvironmentVariableA("T2B_BOT_FIRST_ID", v, sizeof v))
@@ -784,9 +826,10 @@ int t2b_bot_add(void)
 	if (id >= MAX_PLAYERS) {
 		t2b_log("bot add: no free player id; no more adds");
 		g_auto = 0;
-		return g_added;
+		return bots_present();
 	}
 	p = t2b_player(id);
+	g_bot_slots |= 1u << slot;
 	t2b_add_local_player();
 	if (!*(uint8_t *)(p + PL_PRESENT))
 		join_local(slot, id);
@@ -796,7 +839,7 @@ int t2b_bot_add(void)
 		/* PlayFab adds need a PlayFab user per slot; the local driver joins id = slot (Documentation/engine/players.md). */
 		t2b_log("bot add: player %d did not join; no more adds", id);
 		g_auto = 0;
-		return g_added;
+		return bots_present();
 	}
 	g_is_bot[id] = 1;
 	g_nav[id].prev_region = -1;
@@ -807,7 +850,7 @@ int t2b_bot_add(void)
 		        *(int *)(p + PL_STATE), *(void **)(p + PL_PUPPET), *(int *)(p + PL_TEAM));
 	}
 	announce(p, id);
-	return ++g_added;
+	return bots_present();
 }
 
 void t2b_bot_status(void)
@@ -859,7 +902,7 @@ void t2b_bots_tic(int in_map, int level_tic)
 		if (monkey >= 0)
 			t2b_log("frag tag: player %d is the monkey at level tic %d", monkey, level_tic);
 	}
-	if (!in_map || g_added >= g_auto || level_tic < 300 || level_tic % 60)
+	if (!in_map || level_tic < 300 || level_tic % 60 || bots_present() >= g_auto)
 		return;
 	t2b_bot_add();
 }
