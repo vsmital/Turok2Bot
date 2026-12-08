@@ -204,7 +204,19 @@ For bots (host): `gm` = `*0xbb7c18`, mode byte `.data` `0xbb7c09` == 3. Who is i
 
 For bots (host): mode byte `.data` `0xbb7c09` == 6. Keep weapon 10: `SelectWeapon` does not check ownership, so switching by the near/far list would arm a bot with a weapon it does not own. Expect no pickups (hunt the nearest enemy). One hit kills, ammo is unlimited, the shot is a 25600 u/s particle. Underwater the rifle is not usable. Runtime reads: `+0x1b0` == 10, puppet `+0x70` == 1.0 after a spawn, entry 10's ammo count unchanged after firing, frags `+0x390`.
 
-Rok Mix (5) is `kexGameModeRNG` (vtable `0x8abe78`; slot 7 `0x336530`, `$mp_rok_mix`). Candidate.
+## Rok Mix
+
+`kexGameModeRNG` (Rok Mix, `sv_gamemode` 5, name `$mp_rok_mix` in slots 6/7 `0x3362a0`/`0x336530`; `source\game\gameMode\gameModeRNG.cpp`) vtable `0x8abe78`. Against DM it overrides slots 0 (class info `0xb14d40`), 1 (dtor), 6, 7, 14 (`FindPlayerStart` `0x336600`, DM starts 1120 only), 20 (join `0x3367e0` = `0x335310` + spawn `0x336b50`), 21 (`PlayerBeginLevel` `0x336810`), 26 (unspectate `0x336970`) and 27 (respawn on press `0x336a80`, same test as DM). Tick (9), reset (12), `OnKill` (17) and `Respawn` (35, `0x32d350`) are DM's. All `candidate` (Ghidra/capstone reads, no run).
+
+| Fact | Evidence | Status |
+|---|---|---|
+| Spawn `0x336b50(gm, id)` (host; every spawn path: slots 20, 21, 26, 27): DM's `Respawn(gm, id, -1)` (`0x32d350`: DM loadout `0x378c80`, spot farthest from others), then, unless puppet `+0x230 & 0x100000`, gives one random weapon: with about 4% chance entry 21 (Nuke) with 1 ammo, otherwise `table[rand % 19]` from `.rdata` `0x8abe58` with its ammo def's `+0` (max) | Ghidra `0x336b50`; table bytes; the probability from simulating the decompiled LCG expressio; Run 2026-12-08 (3 bots, N64 Endangered Species): bots fought with 17 different weapons in 2 minutes, including the Nuke (21) once | confirmed |
+| Random table `0x8abe58` (19 bytes): 3 TekBow, 4 Pistol, 5 Magnum, 7 ChargeDart, 8 Shotgun, 9 Shredder, 10 PlasmaRifle, 11 Firestorm, 13 Bore, 14 PFM, 15 GrenadeLauncher, 16 MissileLauncher, 19 FlameThrower, 25 Plasma_MP, 26 Rocket_MP, 27 ChargeDart_MP, 28 AssaultRifle_MP, 29 Grenade_MP, 31 Firestorm_MP | `pe.py` read | candidate |
+| Give: `0x379890(player, w, ammo)` (the weapon-pickup give, [items.md](items.md)) adds the ammo up to max and sets owned; then `SelectWeapon(player, w)` (`0x3792e0`) once, and message `0x1d {id, w, ammo}` (`0x26de20`) to clients. The default loadout stays owned. Nothing re-selects or re-gives later: no mode tick, and DM's `Respawn` loadout clears the random weapon at the next spawn | Ghidra `0x336b50`, `0x379890`, `0x378c80`; slot 9 is DM's `0x32c300` | candidate |
+| Pickups: generators drop a spawned `kexWeaponPickup` at once and disable themselves (`0x302db7`, the only `cmp [0xbb7c09], 5` in `.text`); ammo, health and other generator pickups stay. DM's `OnKill` `0x32ccc0` still drops the victim's current weapon as a `kexWeaponPickup` (`+0x27c` giveAmmo = the victim's ammo count), so death drops are the only weapon pickups | Ghidra `0x302c40`, `0x32ccc0`; byte scan of all `0xbb7c09` reads | candidate |
+| Scoring and end: DM's (`OnKill` `0x32ccc0`: killer `+0x390` += 1, suicide -1, victim `+0x394` += 1; win check `0x32c7f0`) | vtable slots 9, 12, 17 = DM | candidate |
+
+For bots (host): mode byte `.data` `0xbb7c09` == 5. The mode selects the random weapon once per spawn and never forces it, so our periodic `SelectWeapon` does not fight the mode; the random weapon is owned with full ammo and wins whenever our near/far lists rank it above the loadout. Of the table, PFM (14) and Nuke (21) are in neither list and never used; Bore (13), the launchers (15, 16, 26, 29) are only in the far list. Ammo pickups for unowned weapons are still taken (`0x279d20` checks only the ammo entry), so value ammo by owned weapons. Weapon pickups appear only as death drops. Runtime reads after a spawn: the owned non-default entry (`+0x198[w]+8`) is in the table or 21, its ammo count equals its def's max, `+0x1b4`/`+0x1b0` == w; no generator weapon pickups on the map.
 
 ## Raptor-Fest
 
@@ -312,6 +324,11 @@ For bots (host): mode byte `.data` `0xbb7c09` == 7, `gm` = `*0xbb7c18`. Each tic
 | InstaGib `OnKill` (17) / join (20) / `PlayerBeginLevel` (21) / respawn on press (27) | `0x330ac0` / `0x330cb0` / `0x330ce0` / `0x331380` | vtable slots | candidate |
 | ammo consume primary / alt (none in mode 6) | `0x379b60` / `0x379c10` | `cmp [0xbb7c09], 6` | candidate |
 | `kexGameModeSurvival` vtable (Raptor Fest, mode 7) / `kexGameModeRNG` (Rok Mix, mode 5) | `0x8ad030` / `0x8abe78` | slot 7 `$mp_raptorfest` / `$mp_rok_mix` | candidate |
+| RNG `FindPlayerStart` (14) / join (20) / `PlayerBeginLevel` (21) / unspectate (26) / respawn on press (27) | `0x336600` / `0x3367e0` / `0x336810` / `0x336970` / `0x336a80` | vtable slots | candidate |
+| RNG spawn with random weapon `(gm, id)` | `0x336b50` | Ghidra; calls DM `Respawn` `0x32d350` | candidate |
+| RNG random weapon table (19 bytes) | `.rdata` `0x8abe58` | read by `0x336b50` | candidate |
+| give weapon `(player, w, ammo)` | `0x379890` | Ghidra | candidate |
+| message `0x1d` weapon given `(id, w, ammo)` | `0x26de20` | Ghidra | candidate |
 | Survival tick (9) / reset (12) / `OnKill` (17) / join (20) / `PlayerBeginLevel` (21) | `0x345130` / `0x344b70` / `0x345a20` / `0x345c90` / `0x345de0` | vtable slots | candidate |
 | Survival spectate (25) / unspectate (26) / respawn on press (27) / `Respawn` (35) | `0x346000` / `0x346270` / `0x3467b0` / `0x3463d0` | vtable slots | candidate |
 | Survival spawn monster / live-enemy count / alive players / end check / spawn spots | `0x344d90` / `0x344cd0` / `0x344c40` / `0x3457c0` / `0x345680` | Ghidra | candidate |
