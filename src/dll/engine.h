@@ -136,6 +136,7 @@
 #define ACT_PLATFORM 0x1b0 /* kexPlatformComponent * */
 #define ACT_MODESTATE 0x1b8
 #define PUP_MODE 0x3a0 /* u16: 3 swimming at the surface, 4 underwater */
+#define PUP_MODE_CLIMB 2
 #define PUP_AIR 0x268 /* float: seconds underwater; drowning past 40 */
 #define WC_WATER_LEVEL 0xc0 /* int: 3 under, 2 surface, 1 out, 0 no water */
 #define WC_REGION 0x68 /* region *; its set pointer at +0x18 */
@@ -226,6 +227,7 @@ int t2b_nav_plan(int from, int to, int *path, int max);
 void t2b_nav_teleporter(int src, int dst, const float pos[3]);
 int t2b_nav_tele_point(int idx, float out[3]);
 int t2b_nav_steep(int idx);
+int t2b_nav_climb_wall(int idx, float c[3], float n[2]);
 void t2b_nav_deadly(int idx);
 void t2b_nav_explain(int from);
 int t2b_nav_jump_edge(int ia, int ib, float mid[3]);

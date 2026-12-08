@@ -80,6 +80,7 @@ typedef struct {
 	int path_len, path_pos;
 	unsigned off_path; /* tics outside the next few path regions */
 	unsigned jump_tics; /* tics left to hold jump */
+	unsigned wall_tic; /* first tic at the foot of a climb wall, 0 when not there */
 	unsigned item_refusals, item_pause; /* unreachable pickups in a row; no pickup goals before item_pause */
 	float hist[3][3]; /* origin each of the last 3 seconds */
 	float prev_pos[3]; /* last tic's origin and region, to spot teleports */
@@ -213,6 +214,52 @@ static void swim(int id, bot_nav_t *nv, uint8_t *p, uint8_t *pup, const float ta
 		        id, mode, wc ? *(int *)(wc + WC_WATER_LEVEL) : -1, pos[2], set ? *(float *)(set + SET_SURFACE) : 0.0f,
 		        v ? v[0] : 0.0f, v ? v[1] : 0.0f, v ? v[2] : 0.0f, air, dz, h, pitch, want);
 	}
+}
+
+/* A climb wall next on the route: the engine steps onto it only facing within 40 degrees of straight in,
+ * and climbs from in front of its plane. Walk to a point before the wall, square up, hold forward; a jump
+ * against it also starts the climb. Climbing, keep facing it and never jump. */
+static void climb(int id, bot_nav_t *nv, uint8_t *p, uint8_t *pup, unsigned n)
+{
+	float *pos = (float *)(pup + ACT_ORIGIN), yaw = *(float *)(pup + ACT_YAW), c[3], wn[2], off, side, w, turn;
+	unsigned mode = *(uint16_t *)(pup + PUP_MODE);
+	int k = nv->path_pos, found = 0;
+
+	for (; k < nv->path_len && k <= nv->path_pos + 2 && !found; k++)
+		found = t2b_nav_climb_wall(nv->path[k], c, wn);
+	if (!found || (mode != PUP_MODE_CLIMB && c[2] < pos[2] - 32.0f)) {
+		nv->wall_tic = 0;
+		return;
+	}
+	off = (pos[0] - c[0]) * wn[0] + (pos[1] - c[1]) * wn[1];
+	if (off < 0.0f)
+		wn[0] = -wn[0], wn[1] = -wn[1], off = -off;
+	w = atan2f(-wn[0], -wn[1]);
+	if (mode != PUP_MODE_CLIMB && off > 96.0f) {
+		nv->wall_tic = 0;
+		return; /* steering heads for the wall */
+	}
+	turn = wrap_pi(w - yaw);
+	/* Along the wall toward its centre: the right vector of yaw w is (cos w, -sin w). */
+	side = (c[0] - pos[0]) * cosf(w) - (c[1] - pos[1]) * sinf(w);
+	*(float *)(p + CMD_YAW) = clampf(turn, 0.15f);
+	*(float *)(p + CMD_FORWARD) = 1.0f;
+	*(float *)(p + CMD_SIDE) = clampf(side / 48.0f, 1.0f);
+	if (mode == PUP_MODE_CLIMB) {
+		nv->jump_tics = 0;
+		*(uint16_t *)(p + CMD_BUTTONS) &= (uint16_t)~BTN_JUMP;
+		if (!nv->wall_tic || n - nv->wall_tic < 2 * 60) {
+			t2b_log("bot %d: climbing at z %.0f, wall top %.0f", id, pos[2], c[2]);
+			nv->wall_tic = n - 2 * 60; /* log once */
+		}
+		return;
+	}
+	if (!nv->wall_tic)
+		nv->wall_tic = n;
+	if (fabsf(turn) < 0.3f && n - nv->wall_tic > 20 && !nv->jump_tics && (n - nv->wall_tic) % 40 == 0)
+		nv->jump_tics = 10;
+	if ((n - nv->wall_tic) % 120 == 60)
+		t2b_log("bot %d: at climb wall %d: off %.0f side %.0f yaw off %.2f, mode %u", id, nv->path[k - 1], off, side, turn, mode);
 }
 
 /* Roam region centroids (or chase the host) along a planned region path: turn toward the next
@@ -371,10 +418,11 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 	if (t2b_nav_tele_point(nv->path[nv->path_pos], target)) {
 		/* In a teleporter's region: walk to where it fired, not on toward where it sends us. */
 	} else if (nv->path_pos + 1 < nv->path_len) {
-		/* Aim past wall regions at the next one a player stands on. */
+		/* Aim past wall regions at the next one a player stands on, or at a wall to climb. */
 		int k = nv->path_pos + 1;
+		float c[3], wn[2];
 
-		while (k + 1 < nv->path_len && k < nv->path_pos + 6 && t2b_nav_steep(nv->path[k]))
+		while (k + 1 < nv->path_len && k < nv->path_pos + 6 && t2b_nav_steep(nv->path[k]) && !t2b_nav_climb_wall(nv->path[k], c, wn))
 			k++;
 		if (!t2b_nav_tele_point(nv->path[k], target))
 			t2b_nav_centroid(nv->path[k], target);
@@ -404,6 +452,7 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 	turn = dist < 48.0f ? 0.0f : wrap_pi(atan2f(target[0] - pos[0], target[1] - pos[1]) - *(float *)(pup + ACT_YAW));
 	*(float *)(p + CMD_YAW) = clampf(turn, 0.15f);
 	*(float *)(p + CMD_FORWARD) = fabsf(turn) < 0.8f ? 1.0f : 0.2f;
+	climb(id, nv, p, pup, n);
 	if (n % 60 == 0) {
 		float h = dist2d(pos, nv->last_pos), dz = pos[2] - nv->last_pos[2];
 		float moved = sqrtf(h * h + dz * dz); /* lifts move only in z */
@@ -434,6 +483,8 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 			return;
 		}
 	}
+	if (*(uint16_t *)(pup + PUP_MODE) == PUP_MODE_CLIMB)
+		return; /* a jump pushes off the wall; side does nothing */
 	if (nv->stuck >= 2 && n % 60 < 4)
 		*(uint16_t *)(p + CMD_BUTTONS) |= BTN_JUMP;
 	if (nv->stuck >= 4)

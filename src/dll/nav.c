@@ -491,6 +491,30 @@ int t2b_nav_steep(int idx)
 	return steep(region_at(idx));
 }
 
+/* A climbable wall: its centroid and horizontal unit normal (either side). */
+int t2b_nav_climb_wall(int idx, float c[3], float n[2])
+{
+	const uint8_t *r;
+	const float *a, *b, *d;
+	float ux, uy, uz, vx, vy, vz, nx, ny, len;
+
+	if (idx < 0 || idx >= *(int *)T2B_VA(RVA_REGION_COUNT))
+		return 0;
+	r = region_at(idx);
+	if (!climbable(r) || !steep(r))
+		return 0;
+	a = vert(r, 0), b = vert(r, 1), d = vert(r, 2);
+	ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+	vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2];
+	nx = uy * vz - uz * vy, ny = uz * vx - ux * vz;
+	len = sqrtf(nx * nx + ny * ny);
+	if (len <= 0.0f)
+		return 0;
+	n[0] = nx / len, n[1] = ny / len;
+	centroid(r, c);
+	return 1;
+}
+
 /* A* from region `from` to region `to`; fills path (from .. to) and returns its length, 0 if none.
  * With `to` < 0 it floods instead and returns how many regions are reachable. */
 int t2b_nav_plan(int from, int to, int *path, int max)
