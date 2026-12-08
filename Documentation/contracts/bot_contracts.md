@@ -11,7 +11,7 @@
 ## Open questions
 
 1. `MAX_LOCALPLAYERS` value, and whether it bounds bots per host below `sv_maxplayers`.
-2. Whether extra local players can join a hosted LAN or online game. In an offline `local` lobby, `addlocalplayer` mid-match joins one with no sign-in prompt and no new viewport, and it spawns and moves on synthesized input (2026-12-07, [players](../engine/players.md#player-tick-host)); the LAN/online case is open. If they cannot join hosted games, the fallback is fake network clients (roadmap M2 P5).
+2. Whether extra local players can join a hosted LAN or online game. In an offline `local` lobby, `addlocalplayer` mid-match joins one with no sign-in prompt and no new viewport, and it spawns and moves on synthesized input (2026-12-07, [players](../engine/players.md#player-tick-host)); in a hosted LAN game it adds a lobby entry but no player, and remote clients are never told of host-local players (2026-12-08, [players](../engine/players.md#split-screen-players-in-network-games)); whether the host can announce them itself is open. If they cannot join hosted games, the fallback is fake network clients (roadmap M2 P5).
 3. Where each local player's input is read per frame, and in what form (SDL gamepad state, bound actions, a command struct).
 4. Whether the pathfinder answers point-to-point queries for an arbitrary actor, or only through an AI component.
 5. Bot names and skins: what the lobby and scoreboard show for a local player without a profile.

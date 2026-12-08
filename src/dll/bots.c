@@ -444,8 +444,12 @@ int t2b_bot_add(void)
 	p = t2b_player(slot);
 	t2b_log("bot add: slot %d present %d state %d puppet %p", slot, *(uint8_t *)(p + PL_PRESENT),
 	        *(int *)(p + PL_STATE), *(void **)(p + PL_PUPPET));
-	if (!*(uint8_t *)(p + PL_PRESENT))
+	if (!*(uint8_t *)(p + PL_PRESENT)) {
+		/* LAN and online lobbies add no player mid-match (Documentation/engine/players.md). */
+		t2b_log("bot add: slot %d did not join; no more adds", slot);
+		g_auto = 0;
 		return g_added;
+	}
 	g_is_bot[slot] = 1;
 	g_nav[slot].prev_region = -1;
 	/* Level start gives every id a puppet; only the game mode's join spawns it (state 3). */
