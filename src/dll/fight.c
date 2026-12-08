@@ -360,6 +360,9 @@ int t2b_fight(int id, uint8_t *p, uint8_t *pup, unsigned n)
 		if (f->enemy != prev) {
 			f->vel[0] = f->vel[1] = 0.0f;
 			f->react_until = n + (unsigned)(sk->reaction * 60.0f);
+			/* A new enemy is first aimed at a full error off, which drifts in. */
+			for (int k = 0; k < 2; k++)
+				f->err[k] = (rand() & 1 ? 1.0f : -1.0f) * sk->aim_error * DEG * (k ? 0.6f : 1.0f);
 		}
 		if (f->enemy < 0 && prev >= 0)
 			enemy_gone(id, f, prev);
@@ -422,13 +425,14 @@ int t2b_fight(int id, uint8_t *p, uint8_t *pup, unsigned n)
 	*(float *)(p + CMD_YAW) = clampf(dyaw, turn);
 	*(float *)(p + CMD_PITCH) = clampf(dpitch, turn);
 	/* Fire in bursts while roughly on target: a weapon fires on a fresh press. */
-	if (fabsf(dyaw) < sk->fire_cone * DEG && fabsf(dpitch) < sk->fire_cone * DEG * 1.3f && n >= f->react_until)
+	if (fabsf(dyaw) < sk->fire_cone * DEG && fabsf(dpitch) < sk->fire_cone * DEG * 1.3f && n >= f->react_until &&
+	    (sk->range <= 0.0f || f->range <= sk->range))
 		f->fire_tics++;
 	else
 		f->fire_tics = 0;
-	if (f->fire_tics && f->fire_tics % 20 < 10) {
+	if (f->fire_tics && f->fire_tics % sk->burst_gap < 10) {
 		*(uint16_t *)(p + CMD_BUTTONS) |= BTN_ATTACK;
-		if (f->fire_tics % 20 == 1) {
+		if (f->fire_tics % sk->burst_gap == 1) {
 			f->shots++;
 			f->last_shot = n;
 		}

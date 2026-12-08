@@ -14,12 +14,12 @@
  */
 
 static const t2b_skill_t g_levels[5] = {
-	/* reaction s, aim error deg, turn deg/tic, fire cone deg, fov deg, lead, strafe, detours */
-	{1.00f, 7.0f, 4.5f, 14.0f, 140.0f, 0, 0.0f, 0},
-	{0.70f, 4.5f, 7.0f, 11.0f, 180.0f, 0, 0.4f, 1},
-	{0.45f, 3.0f, 10.0f, 9.0f, 220.0f, 1, 0.7f, 1},
-	{0.25f, 1.7f, 14.0f, 7.0f, 300.0f, 1, 1.0f, 1},
-	{0.10f, 0.8f, 17.0f, 6.0f, 360.0f, 1, 1.0f, 1},
+	/* reaction s, aim error deg, turn deg/tic, fire cone deg, fov deg, lead, strafe, detours, range, burst gap tics */
+	{1.40f, 10.0f, 4.5f, 16.0f, 140.0f, 0, 0.0f, 0, 1200.0f, 60},
+	{0.90f, 6.0f, 7.0f, 12.0f, 180.0f, 0, 0.4f, 1, 2000.0f, 40},
+	{0.45f, 3.0f, 10.0f, 9.0f, 220.0f, 1, 0.7f, 1, 0.0f, 20},
+	{0.25f, 1.7f, 14.0f, 7.0f, 300.0f, 1, 1.0f, 1, 0.0f, 20},
+	{0.10f, 0.8f, 17.0f, 6.0f, 360.0f, 1, 1.0f, 1, 0.0f, 20},
 };
 
 static t2b_skill_t g_skill[MAX_PLAYERS];
@@ -75,11 +75,16 @@ static void load(int id)
 	s->lead = (int)ini_float(path, sec, "lead", (float)s->lead);
 	s->strafe = ini_float(path, sec, "strafe", s->strafe);
 	s->detours = (int)ini_float(path, sec, "detours", (float)s->detours);
+	s->range = ini_float(path, sec, "range", s->range);
+	s->burst_gap = (int)ini_float(path, sec, "burst_gap", (float)s->burst_gap);
+	if (s->burst_gap < 20)
+		s->burst_gap = 20;
 	g_level[id] = level;
 	g_loaded[id] = 1;
 	t2b_log("bot %d: skill %d (%s): reaction %.2f s, aim error %.1f deg, turn %.1f deg/tic, fire cone %.1f deg, "
-	        "fov %.0f deg, lead %d, strafe %.2f, detours %d",
-	        id, level, path, s->reaction, s->aim_error, s->turn, s->fire_cone, s->fov, s->lead, s->strafe, s->detours);
+	        "fov %.0f deg, lead %d, strafe %.2f, detours %d, range %.0f, burst gap %d tics",
+	        id, level, path, s->reaction, s->aim_error, s->turn, s->fire_cone, s->fov, s->lead, s->strafe, s->detours,
+	        s->range, s->burst_gap);
 }
 
 const t2b_skill_t *t2b_skill(int id)

@@ -49,14 +49,16 @@ fov=220        ; degrees of view in which new enemies are noticed (360: all roun
 lead=1         ; lead moving targets
 strafe=0.7     ; 0-1 strength of side-to-side combat movement
 detours=1      ; turn aside for needed pickups while roaming
+range=0        ; farthest enemy fired at, in units (0: any)
+burst_gap=20   ; tics (1/60 s) from one burst to the next, at least 20
 ```
 
-| Level | reaction | aim_error | turn | fire_cone | fov | lead | strafe | detours |
-|---|---|---|---|---|---|---|---|---|
-| 1 | 1.00 | 7.0 | 4.5 | 14 | 140 | 0 | 0 | 0 |
-| 2 | 0.70 | 4.5 | 7 | 11 | 180 | 0 | 0.4 | 1 |
-| 3 | 0.45 | 3.0 | 10 | 9 | 220 | 1 | 0.7 | 1 |
-| 4 | 0.25 | 1.7 | 14 | 7 | 300 | 1 | 1 | 1 |
-| 5 | 0.10 | 0.8 | 17 | 6 | 360 | 1 | 1 | 1 |
+| Level | reaction | aim_error | turn | fire_cone | fov | lead | strafe | detours | range | burst_gap |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 1.40 | 10.0 | 4.5 | 16 | 140 | 0 | 0 | 0 | 1200 | 60 |
+| 2 | 0.90 | 6.0 | 7 | 12 | 180 | 0 | 0.4 | 1 | 2000 | 40 |
+| 3 | 0.45 | 3.0 | 10 | 9 | 220 | 1 | 0.7 | 1 | 0 | 20 |
+| 4 | 0.25 | 1.7 | 14 | 7 | 300 | 1 | 1 | 1 | 0 | 20 |
+| 5 | 0.10 | 0.8 | 17 | 6 | 360 | 1 | 1 | 1 | 0 | 20 |
 
 The file is read when a bot first plays; `bot reload` in the console re-reads it. Our log `%LOCALAPPDATA%\turok2bot\turok2bot.log` shows each bot's resulting values.

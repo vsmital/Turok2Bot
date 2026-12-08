@@ -214,6 +214,8 @@ typedef struct {
 	int lead; /* lead moving targets */
 	float strafe; /* 0..1 strength of combat strafing */
 	int detours; /* turn aside for needed pickups while roaming */
+	float range; /* farthest enemy fired at, 0 any */
+	int burst_gap; /* tics from one burst to the next */
 } t2b_skill_t;
 const t2b_skill_t *t2b_skill(int id);
 void t2b_skill_reload(void);
