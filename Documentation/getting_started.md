@@ -28,11 +28,11 @@ Then `python tools/ghidra.py import` builds the Ghidra project `vendor/<buildid>
 
 ## Build
 
-`toolsuild.cmd` builds `build/turok2bot.dll` and `build/turok2bot-launch.exe` (close the game first: it holds the DLL).
+`tools\build.cmd` builds `build/turok2bot.dll` and `build/turok2bot-launch.exe` (close the game first: it holds the DLL).
 
 ## Bots
 
-Start the game with `build/turok2bot-launch.exe`, host a local multiplayer match, and the bots join one per second from about 5 s in. Settings live in `%LOCALAPPDATA%	urok2bot	urok2bot.ini` (`T2B_CONFIG` names another file; `T2B_BOTS` overrides `count`):
+Start the game with `build/turok2bot-launch.exe`, host a local multiplayer match, and the bots join one per second from about 5 s in. Settings live in `%LOCALAPPDATA%\turok2bot\turok2bot.ini` (`T2B_CONFIG` names another file; `T2B_BOTS` overrides `count`):
 
 ```ini
 [bots]
@@ -59,4 +59,4 @@ detours=1      ; turn aside for needed pickups while roaming
 | 4 | 0.25 | 1.7 | 14 | 7 | 300 | 1 | 1 | 1 |
 | 5 | 0.10 | 0.8 | 17 | 6 | 360 | 1 | 1 | 1 |
 
-The file is read when a bot first plays; `bot reload` in the console re-reads it. Our log `%LOCALAPPDATA%	urok2bot	urok2bot.log` shows each bot's resulting values.
+The file is read when a bot first plays; `bot reload` in the console re-reads it. Our log `%LOCALAPPDATA%\turok2bot\turok2bot.log` shows each bot's resulting values.
