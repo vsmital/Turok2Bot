@@ -16,7 +16,12 @@ The launcher accepts one game build, Steam build 22373491 (game version 3.0.1). 
 - Windows x64.
 - To build: Visual Studio 2022 Build Tools with the "Desktop development with C++" workload (MSVC x64 and a Windows SDK; CMake and Ninja come with it).
 
+## Download
+
+Each `v*` tag publishes a release with `turok2bot-<version>-windows-x64.zip` on the [Releases](https://github.com/vsmital/Turok2Bot/releases) page: unpack it anywhere and run `turok2bot-launch.exe` as under [Start](#start). Builds of `main` are kept for 14 days as artifacts of the CI runs.
+
 ## Build
+
 
 ```bat
 tools\build.cmd
