@@ -3,9 +3,10 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <wchar.h>
 
-#define DEFAULT_GAME L"E:\\SteamLibrary\\steamapps\\common\\Turok 2 - Seeds of Evil\\Turok2.exe"
+#define GAME_DIR L"Turok 2 - Seeds of Evil"
 #define STEAM_APPID L"405830"
 
 /* Terminated on failure, so a game held suspended is never left behind. */
@@ -54,6 +55,89 @@ static void env_or(const wchar_t *name, const wchar_t *def, wchar_t *out, DWORD 
 		wcsncpy_s(out, n, def, _TRUNCATE);
 }
 
+/* The whole file, NUL-terminated, or NULL. */
+static char *read_text(const wchar_t *path)
+{
+	HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+	LARGE_INTEGER size;
+	DWORD got = 0;
+	char *buf = NULL;
+
+	if (f == INVALID_HANDLE_VALUE)
+		return NULL;
+	if (GetFileSizeEx(f, &size) && size.QuadPart < (1 << 20) && (buf = malloc((size_t)size.QuadPart + 1))) {
+		if (!ReadFile(f, buf, (DWORD)size.QuadPart, &got, NULL))
+			got = 0;
+		buf[got] = 0;
+	}
+	CloseHandle(f);
+	return buf;
+}
+
+/* The value of the next "key" "value" pair of a Steam .vdf/.acf text from *p on, unescaped. */
+static int vdf_next(const char **p, const char *key, wchar_t *out, int n)
+{
+	char want[64], val[MAX_PATH * 3];
+	const char *q = *p;
+	size_t klen;
+	int len = 0;
+
+	_snprintf_s(want, sizeof want, _TRUNCATE, "\"%s\"", key);
+	klen = strlen(want);
+	for (;;) {
+		if (!(q = strstr(q, want)))
+			return 0;
+		for (q += klen; *q == ' ' || *q == '\t'; q++)
+			;
+		if (*q == '"')
+			break;
+	}
+	for (q++; *q && *q != '"' && len < (int)sizeof val - 1; q++) {
+		if (*q == '\\' && q[1])
+			q++;
+		val[len++] = *q;
+	}
+	val[len] = 0;
+	*p = q;
+	return MultiByteToWideChar(CP_UTF8, 0, val, -1, out, n) > 0;
+}
+
+/* Turok2.exe in the Steam library that holds the app. */
+static int steam_game(wchar_t *out, DWORD n)
+{
+	wchar_t root[MAX_PATH], lib[MAX_PATH], path[MAX_PATH], dir[MAX_PATH];
+	DWORD size = sizeof root;
+	const char *p, *a;
+	char *vdf, *acf;
+	int found = 0;
+
+	if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", L"SteamPath", RRF_RT_REG_SZ, NULL, root, &size)) {
+		size = sizeof root;
+		if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\WOW6432Node\\Valve\\Steam", L"InstallPath", RRF_RT_REG_SZ,
+		                 NULL, root, &size))
+			return 0;
+	}
+	for (wchar_t *c = root; *c; c++)
+		if (*c == L'/')
+			*c = L'\\';
+	_snwprintf_s(path, MAX_PATH, _TRUNCATE, L"%ls\\steamapps\\libraryfolders.vdf", root);
+	if (!(vdf = read_text(path)))
+		return 0;
+	for (p = vdf; !found && vdf_next(&p, "path", lib, MAX_PATH);) {
+		_snwprintf_s(path, MAX_PATH, _TRUNCATE, L"%ls\\steamapps\\appmanifest_" STEAM_APPID L".acf", lib);
+		if (!(acf = read_text(path)))
+			continue;
+		a = acf;
+		if (!vdf_next(&a, "installdir", dir, MAX_PATH))
+			wcscpy_s(dir, MAX_PATH, GAME_DIR);
+		free(acf);
+		_snwprintf_s(out, n, _TRUNCATE, L"%ls\\steamapps\\common\\%ls\\Turok2.exe", lib, dir);
+		found = file_exists(out);
+	}
+	free(vdf);
+	return found;
+}
+
 static const wchar_t *arg_tail(const wchar_t *cl)
 {
 	if (*cl == L'"') {
@@ -88,9 +172,11 @@ int wmain(void)
 		slash[1] = 0;
 	_snwprintf_s(def_mod, MAX_PATH, _TRUNCATE, L"%lsturok2bot.dll", here);
 
-	env_or(L"T2B_GAME", DEFAULT_GAME, game, MAX_PATH);
 	env_or(L"T2B_DLL", def_mod, mod, MAX_PATH);
-	if (!file_exists(game))
+	if (GetEnvironmentVariableW(L"T2B_GAME", game, MAX_PATH) - 1 >= MAX_PATH - 1) {
+		if (!steam_game(game, MAX_PATH))
+			fail(L"Turok2.exe not found in any Steam library.\n\nSet T2B_GAME to its full path.");
+	} else if (!file_exists(game))
 		fail(L"Turok2.exe not found (%ls).\n\nSet T2B_GAME to its full path.", game);
 	if (!file_exists(mod))
 		fail(L"turok2bot.dll not found (%ls).\n\nKeep it beside the launcher, or set T2B_DLL.",

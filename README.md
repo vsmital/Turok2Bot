@@ -32,10 +32,10 @@ This builds `build\turok2bot.dll` and `build\turok2bot-launch.exe` (`tools\build
 ## Start
 
 1. Start Steam.
-2. Run `build\turok2bot-launch.exe`. It looks for the game at `E:\SteamLibrary\steamapps\common\Turok 2 - Seeds of Evil\Turok2.exe`; for another location set `T2B_GAME` to the full path of `Turok2.exe`:
+2. Run `build\turok2bot-launch.exe`. It finds the game in whichever Steam library holds it; to start another copy, set `T2B_GAME` to the full path of its `Turok2.exe`:
 
    ```bat
-   set T2B_GAME=C:\Program Files (x86)\Steam\steamapps\common\Turok 2 - Seeds of Evil\Turok2.exe
+   set T2B_GAME=D:\Games\Turok 2 - Seeds of Evil\Turok2.exe
    build\turok2bot-launch.exe
    ```
 

@@ -18,4 +18,4 @@ add_library(turok2bot SHARED
 target_link_libraries(turok2bot PRIVATE bcrypt)
 
 add_executable(turok2bot-launch src/launcher/launch.c)
-target_link_libraries(turok2bot-launch PRIVATE user32)
+target_link_libraries(turok2bot-launch PRIVATE user32 advapi32)
