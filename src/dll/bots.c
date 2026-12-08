@@ -461,6 +461,7 @@ static void write_cmd(int id)
 static void pre_world_hook(void *a, void *b, void *c, void *d)
 {
 	g_orig_pre_world(a, b, c, d);
+	t2b_monsters_scan();
 	for (int id = 0; id < MAX_PLAYERS; id++)
 		if (g_is_bot[id] && *(uint8_t *)(t2b_player(id) + PL_PRESENT)) {
 			write_cmd(id);

@@ -76,6 +76,14 @@
 #define RVA_VT_GAMEMODE_FRAGTAG 0x8ab558u
 #define GM_FT_MONKEY 0xa8 /* int: player id of the monkey, -1 none */
 #define GM_FT_TAG 0xb0 /* kexFragTagPickup *: the talisman */
+#define RVA_VT_GAMEMODE_SURVIVAL 0x8ad030u /* Raptor-Fest */
+#define RVA_VT_ACTOR 0x898d58u /* plain kexActor: every Raptor-Fest monster */
+#define RVA_VT_ENEMY_AI 0x8a7188u /* kexEnemyAIComponent */
+#define ACT_FLAGS 0x84 /* u32: 4 dead */
+#define ACT_COMPONENTS 0x170 /* component **, count at +0x17c */
+#define ACT_COMPONENT_COUNT 0x17c
+#define WC_HEIGHT 0xe0 /* float */
+#define WC_HEIGHT_OFFSET 0xe8 /* float */
 
 /* Multiplayer lobby (Documentation/engine/players.md#split-screen-players-in-network-games) */
 #define RVA_MULTI_MANAGER 0xc65b08u /* kexMultiplayerManager * */
@@ -172,6 +180,7 @@ void t2b_fight_reset(int id);
 int t2b_teammates(int a, int b);
 int t2b_fight_hunt(int id, float out[3]);
 int t2b_monkey(void);
+void t2b_monsters_scan(void);
 int t2b_fight_recent(int id, unsigned n);
 int t2b_fight_lost(int id, float out[3]);
 void t2b_fight_weapon(int id, uint8_t *p, unsigned n);

@@ -7,7 +7,8 @@ typedef void (*select_weapon_fn)(void *player, int index);
 typedef char (*hitscan_fn)(void *wc, void *out, const float *start, const float *end, uint32_t clip, float radius);
 
 typedef struct {
-	int enemy; /* player id, -1 none */
+	int enemy; /* player id, MON_BASE + monster index, -1 none */
+	uint8_t *enemy_actor; /* compared only, never read: identifies a monster across scans */
 	unsigned seen_tic; /* tic it was last visible */
 	float seen_at[3];
 	unsigned fire_tics;
@@ -38,11 +39,58 @@ static void eye(const uint8_t *pup, float out[3])
 	out[2] += view_height(pup);
 }
 
-/* Where to aim at a puppet: its chest. */
-static void chest(const uint8_t *pup, float out[3])
+/* Raptor-Fest monsters, rescanned every tic; targets MON_BASE + i are g_mon[i]. */
+#define MON_BASE MAX_PLAYERS
+#define MON_MAX 128
+static uint8_t *g_mon[MON_MAX];
+static int g_mon_count;
+
+static int is_monster(const uint8_t *e)
 {
-	memcpy(out, pup + ACT_ORIGIN, 12);
-	out[2] += view_height(pup) * 0.6f;
+	return *(const uintptr_t *)e == (uintptr_t)T2B_VA(RVA_VT_ACTOR);
+}
+
+static int has_enemy_ai(uint8_t *a)
+{
+	uint8_t **c = *(uint8_t ***)(a + ACT_COMPONENTS);
+
+	for (int i = 0; c && i < *(int *)(a + ACT_COMPONENT_COUNT); i++)
+		if (c[i] && *(uintptr_t *)c[i] == (uintptr_t)T2B_VA(RVA_VT_ENEMY_AI))
+			return 1;
+	return 0;
+}
+
+/* Living monsters, as the engine's own counter (Documentation/engine/players.md#raptor-fest) sees them. */
+void t2b_monsters_scan(void)
+{
+	uint8_t *head = T2B_VA(RVA_OBJECT_LIST), *node, *gm = *(uint8_t **)((uint8_t *)T2B_VA(RVA_GAME) + GAME_MODE);
+	int n = 0;
+
+	if (gm && *(uintptr_t *)gm == (uintptr_t)T2B_VA(RVA_VT_GAMEMODE_SURVIVAL)) {
+		__try {
+			for (node = *(uint8_t **)head; node && node != head && n < MON_MAX; node = *(uint8_t **)node) {
+				uint8_t *a = *(uint8_t **)(node + 0x10);
+
+				if (a && is_monster(a) && !a[OBJ_REMOVED] && !(*(uint32_t *)(a + ACT_FLAGS) & 4) &&
+				    *(float *)(a + ACT_HEALTH) > 0.0f && *(void **)(a + ACT_WORLD) && has_enemy_ai(a))
+					g_mon[n++] = a;
+			}
+		} __except (1) {
+		}
+	}
+	g_mon_count = n;
+}
+
+/* Where to aim: a puppet's chest, a monster's middle. */
+static void chest(const uint8_t *e, float out[3])
+{
+	memcpy(out, e + ACT_ORIGIN, 12);
+	if (is_monster(e)) {
+		const uint8_t *wc = *(const uint8_t *const *)(e + ACT_WORLD);
+
+		out[2] += *(const float *)(wc + WC_HEIGHT_OFFSET) + *(const float *)(wc + WC_HEIGHT) * 0.6f;
+	} else
+		out[2] += view_height(e) * 0.6f;
 }
 
 /* Clear segment from our eye to target's chest, or the first thing hit is target itself. */
@@ -75,6 +123,14 @@ static int visible(uint8_t *self, uint8_t *target)
 	}
 }
 
+static uint8_t *alive_puppet(int id);
+
+/* A player id or MON_BASE + monster index; NULL when it is dead or gone. */
+static uint8_t *target(int k)
+{
+	return k < MON_BASE ? alive_puppet(k) : k - MON_BASE < g_mon_count ? g_mon[k - MON_BASE] : NULL;
+}
+
 static uint8_t *alive_puppet(int id)
 {
 	uint8_t *p = t2b_player(id), *pup;
@@ -100,9 +156,10 @@ static int pick_enemy(int id, uint8_t *pup, int current, float fov)
 	int best = -1, monkey = t2b_monkey();
 	float bd = 1e30f, yaw = *(float *)(pup + ACT_YAW), *o = (float *)(pup + ACT_ORIGIN);
 
-	for (int k = 0; k < MAX_PLAYERS; k++) {
-		uint8_t *e = k == id || t2b_teammates(id, k) || (monkey >= 0 && id != monkey && k != monkey) ? NULL
-		                                                                                          : alive_puppet(k);
+	for (int k = 0; k < MON_BASE + g_mon_count; k++) {
+		uint8_t *e = k < MON_BASE && (k == id || t2b_teammates(id, k) || (monkey >= 0 && id != monkey && k != monkey))
+		                 ? NULL
+		                 : target(k);
 		float d, *eo, off;
 
 		if (!e)
@@ -136,8 +193,8 @@ int t2b_fight_hunt(int id, float out[3])
 	if (!pup)
 		return 0;
 	o = (float *)(pup + ACT_ORIGIN);
-	for (int k = 0; k < MAX_PLAYERS; k++) {
-		uint8_t *e = k == id || t2b_teammates(id, k) || (monkey >= 0 && k != monkey) ? NULL : alive_puppet(k);
+	for (int k = 0; k < MON_BASE + g_mon_count; k++) {
+		uint8_t *e = k < MON_BASE && (k == id || t2b_teammates(id, k) || (monkey >= 0 && k != monkey)) ? NULL : target(k);
 		float d;
 
 		if (e && (d = dist3(o, (float *)(e + ACT_ORIGIN))) < bd) {
@@ -203,7 +260,7 @@ static int no_lead(void)
 /* Where to aim so the shot meets a target moving at its (smoothed) velocity. */
 static void lead(fight_t *f, uint8_t *p, const float eye_pos[3], uint8_t *target, float aim[3])
 {
-	uint8_t *mc = *(uint8_t **)(target + ACT_MOVEMENT);
+	uint8_t *mc = is_monster(target) ? NULL : *(uint8_t **)(target + ACT_MOVEMENT);
 	float speed, gravity, t = 0.0f;
 
 	if (!mc)
@@ -266,7 +323,7 @@ static void combat_move(int id, fight_t *f, const t2b_skill_t *sk, uint8_t *pup,
 /* Out of sight: chase it unless it died. */
 static void enemy_gone(int id, fight_t *f, int enemy)
 {
-	if (alive_puppet(enemy)) {
+	if (target(enemy)) {
 		f->lost = 1;
 		return;
 	}
@@ -284,6 +341,18 @@ int t2b_fight(int id, uint8_t *p, uint8_t *pup, unsigned n)
 	float want_yaw, want_pitch, dyaw, dpitch, fwd, side, h, turn, ny, mv[2];
 	const t2b_skill_t *sk = t2b_skill(id);
 
+	/* Monster indices change with every scan: follow the actor. */
+	if (f->enemy >= MON_BASE) {
+		int k = 0;
+
+		while (k < g_mon_count && g_mon[k] != f->enemy_actor)
+			k++;
+		f->enemy = k < g_mon_count ? MON_BASE + k : -1;
+		if (f->enemy < 0) {
+			f->seen_tic = 0;
+			t2b_log("bot %d: monster killed or gone", id);
+		}
+	}
 	if (n % 6 == 0) {
 		int prev = f->enemy;
 
@@ -295,7 +364,8 @@ int t2b_fight(int id, uint8_t *p, uint8_t *pup, unsigned n)
 		if (f->enemy < 0 && prev >= 0)
 			enemy_gone(id, f, prev);
 	}
-	e = f->enemy >= 0 ? alive_puppet(f->enemy) : NULL;
+	e = f->enemy >= 0 ? target(f->enemy) : NULL;
+	f->enemy_actor = e;
 	if (!e) {
 		if (f->enemy >= 0)
 			enemy_gone(id, f, f->enemy);
