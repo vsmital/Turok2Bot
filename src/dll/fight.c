@@ -97,11 +97,12 @@ static float dist3(const float *a, const float *b)
  * kept while visible. */
 static int pick_enemy(int id, uint8_t *pup, int current, float fov)
 {
-	int best = -1;
+	int best = -1, monkey = t2b_monkey();
 	float bd = 1e30f, yaw = *(float *)(pup + ACT_YAW), *o = (float *)(pup + ACT_ORIGIN);
 
 	for (int k = 0; k < MAX_PLAYERS; k++) {
-		uint8_t *e = k == id || t2b_teammates(id, k) ? NULL : alive_puppet(k);
+		uint8_t *e = k == id || t2b_teammates(id, k) || (monkey >= 0 && id != monkey && k != monkey) ? NULL
+		                                                                                          : alive_puppet(k);
 		float d, *eo, off;
 
 		if (!e)
@@ -130,13 +131,13 @@ int t2b_fight_hunt(int id, float out[3])
 {
 	uint8_t *pup = alive_puppet(id);
 	float bd = 1e30f, *o;
-	int found = 0;
+	int found = 0, monkey = t2b_monkey();
 
 	if (!pup)
 		return 0;
 	o = (float *)(pup + ACT_ORIGIN);
 	for (int k = 0; k < MAX_PLAYERS; k++) {
-		uint8_t *e = k == id || t2b_teammates(id, k) ? NULL : alive_puppet(k);
+		uint8_t *e = k == id || t2b_teammates(id, k) || (monkey >= 0 && k != monkey) ? NULL : alive_puppet(k);
 		float d;
 
 		if (e && (d = dist3(o, (float *)(e + ACT_ORIGIN))) < bd) {

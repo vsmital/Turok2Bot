@@ -169,8 +169,28 @@ For a bot on a chosen team (host): after `gameMode->vfunc[20](gm, id)` (which as
 
 For bots (host): a bot added in warmup plays at once; one added during a round (`+0x48` set) is a spectator until the next round, then the engine revives it. The round starts only 15 s after at least 2 players are in state 3. Pressing attack while dead is harmless in a round (eliminates, which the engine would treat the same at round end) and needed in warmup. Runtime reads: round active `gm+0x48`; eliminated = `state == 2` (or state 3 with puppet `+0x230 & 4`, dead and not yet pressed); plays next round `gm+0x68[id]`; round wins `kexPlayer+0x398` against `gm+0x20`; `gm` = `*0xbb7c18`, mode byte `.data` `0xbb7c09` == 4.
 
+## Frag Tag
+
+`kexGameModeFragTag` (`sv_gamemode` 3, name `$mp_frag_tag`, `source\game\gameMode\gameModeFragTag.cpp`) vtable `0x8ab558`, object size 0xb8 (factory `0x32dbb0`). Against DM it overrides slots 0, 1 (dtor), 6, 7 (name), 9 (tick `0x32e070`), 12 (reset `0x32dda0`), 14 (`FindPlayerStart` `0x32e460`), 17 (`OnKill` `0x32eac0`), 18 (`0x32ed90`, drops the tag), 20 (join `0x32ede0`), 21 (`PlayerBeginLevel` `0x32ee50`), 26 (unspectate `0x32efb0`), 27 (respawn on press `0x32fef0`, same test as DM) and 35 (`Respawn(gm, id, spot)` `0x32fa90`); 11 (start), 36 (`IsTeamGame` false) and the rest are DM's or the network base's. All `candidate` (Ghidra reads, no run).
+
+| Fact | Evidence | Status |
+|---|---|---|
+| One player is the **monkey**: `gm+0xa8` = its player id (int, -1 none). Reset (slot 12) sets -1. The HUD shows `$hud_youaremonkey` ("collect the talisman") when the mode byte is 3 and `gm+0xa8 == kexPlayer+0x120`, else `$hud_killmonkies` | `0x32dda0`; HUD `0x2647d2..0x2647f5` | candidate |
+| Choosing the monkey: every tic outside intermission (`gm+0x4c` 0), if `gm+0xa8 < 0` or that player's state is not 3, draw ids from a shuffled bag of 0..15 (`0x32f410`, static array `.data` `0xcd56d8`; a refill avoids the current monkey) up to 17 times until a state-3 player comes out; announce `$mp_player_monkey`, broadcast `0x26dcc0(id)`, respawn the new monkey (`0x32ffc0` -> slot 35). No delay: a monkey exists as soon as one player is in state 3. A dead monkey stays in state 3, so it stays the monkey | Ghidra `0x32e070` | candidate |
+| Becoming the monkey (`Respawn` with `id == gm+0xa8`; on clients the `0x26dcc0` handler `0x2727cb` writes `gm+0xa8` and calls `0x32f710`): skin = the `defs/skinInfo.txt` entry with key `heyheywearethemonkees` (`Monkey`: `speedScalar 1.5`, radius and height 81.92; reset copies its name to `gm+0x80`), applied by `0x379e00(player, skin, 1)`; puppet `+0x230 \|= 0x100000 \| 0x200000`; then the tag is respawned (`0x32f0c0`). Every other `Respawn` clears both bits and restores the player's own skin (`+0x150`) | Ghidra `0x32fa90` tail, `0x32f710`, `0x379e00` | candidate |
+| Monkey limits: `0x100000` is the `lockweapon` bit, tested by the weapon and ammo pickups' `OnTouch` (`0x279920`, `0x279d20`), so the monkey takes no weapons or ammo. It keeps the normal respawn loadout (`0x378c80`, `ownedMP` weapons; health 100, `0x379120`). No reader of `0x200000` found (byte scans for `test`/`and`/`bt` near `+0x230`); whether the monkey can fire is open | Ghidra; scans | candidate |
+| Tag pickup: `kexFragTagPickup` (vtable `0x89e610`, `defs/actors/tagPickup.txt`, type 1723 = `0x6bb`, radius 81.92). `RespawnTag` `0x32f0c0` (host): removes the old tag (`gm+0xb0`, refcounted pointer), spawns a new one at the spot farthest from living state-3 players (`0x32e8d0`: max over spots of the min distance; spots `gm+0x68` array, count `gm+0x74`, filled by `0x32e640` with generator actors of `generatorType` 0, or with warp points 20001 and DM starts 1120 when there are none), stores it in `gm+0xb0`, sends `0x26cc90(netid, 0x6bb, pos)`. Origin at tag `+0x20` | Ghidra `0x32f0c0`, `0x32e8d0`, `0x32e640` | candidate |
+| Tag `OnTouch` (pickup slot 16 `0x27af20`): the toucher must be a puppet, the mode a FragTag and the toucher's id `== gm+0xa8`; nobody else can take it. Then `0x32f7c0`: monkey `+0x390` += 1, win check, `$mp_player_nomonkey`, `gm+0xa8` = -1 (broadcast), the old monkey respawns as a normal player; the next tic picks a new monkey. Taken within about 82 + 82 units horizontally ([items.md](items.md#touching)) | Ghidra `0x27af20`, `0x32f7c0` | candidate |
+| Scoring: `OnKill` `0x32eac0` (host) drops the victim's current weapon as a pickup at its origin (weapon entry `+0x338` = pickup type), then `0x330030`: victim `+0x394` += 1; only when the killer (inflictor `+0x10` puppet -> `+0x228`) is another player and the victim is the monkey: killer `+0x390` += 1, `$mp_player_tagged`. Killing a non-monkey scores nothing; suicide costs nothing. A killed monkey stays the monkey and respawns as one, which moves the tag | Ghidra `0x32eac0`, `0x330030` | candidate |
+| End: DM's win check `0x32c7f0`: a state-3 player with `+0x390 >= gm+0x1c` (`sv_fraglimit`, cvar `.data` `0xba3650`, default `"20"`, via `.data` `0xb0fe74` and slot 11 `0x32c410`), or time `gm+0x18 >= gm+0x24` (when > 0): highest `+0x390` wins (tie -1) -> `0x32c950`. `gm+0x20` (point limit) is unused | Ghidra `0x32c7f0`; `0x11e90`, `0x24d8a1`, `0x2685c6` | candidate |
+| No damage rule: `IsTeamGame` is false, and FragTag's class id (`.data` `0xb14c88`) is read only by its registration (`0x1c2ee`), the `0x26dcc0` client handler and the tag's `OnTouch`; players damage and kill each other as in DM | rip-relative scan for `0xb14c88` | candidate |
+| `Respawn` `0x32fa90`: state 3, spot from `gm+0x50` (count `gm+0x5c`; warp points and DM starts, `0x32c660`) farthest from other living state-3 players, normal loadout, then the monkey branch above. Join (slot 20) = `0x335310` + `Respawn` + broadcast `0x26dcc0(gm+0xa8)` | Ghidra | candidate |
+
+For bots (host): `gm` = `*0xbb7c18`, mode byte `.data` `0xbb7c09` == 3. Who is it: `*(int *)(gm+0xa8)` (-1 none); am I it: that `== kexPlayer+0x120` (or puppet `+0x230 & 0x200000`). Non-monkeys score only by killing the monkey; other kills score nothing (the victim still drops its weapon). The monkey scores only by touching the tag: `*(void **)(gm+0xb0)` non-null with `+0x68` clear, origin `+0x20` (or the one live `0x89e610` object on the list `0xbb7bf0`); it cannot take weapon or ammo pickups. Becoming the monkey or dropping it respawns the player elsewhere, so a route in progress goes stale.
+
 ## Open
 
+- Frag Tag: whether the monkey can fire (`0x200000` has no reader found); whether health pickups also refuse `0x100000`; what slot 18 is.
 - LMS: whether a spectator's attack press does anything outside the game mode (spectator camera cycling); what slots 29/30 gate.
 - Whether every damage path goes through `0x23a090` (hitscan, melee, explosions); a teammate hit by a path that bypasses it would take damage.
 - What `ChangeTeam`'s refusal message does when sent to a host-local bot's lobby entry.
@@ -233,6 +253,15 @@ For bots (host): a bot added in warmup plays at once; one added during a round (
 | remove puppet from play `(kexPlayer*)` | `0x3791d0` | health 0, `+0x230 \|= 0xc` | candidate |
 | set puppet spectating `(puppet, bool)` | `0x389700` | `+0x230` bit `0x80000` | candidate |
 | `sv_pointlimit` cvar | `.data` `0xba3750` | registration `0x12010`, default `"3"` | candidate |
+| `kexGameModeFragTag` vtable | `0x8ab558` | RTTI | candidate |
+| FragTag tick (9) / reset (12) / `OnKill` (17) / `Respawn` (35) | `0x32e070` / `0x32dda0` / `0x32eac0` / `0x32fa90` | vtable slots | candidate |
+| FragTag join (20) / `PlayerBeginLevel` (21) / respawn on press (27) | `0x32ede0` / `0x32ee50` / `0x32fef0` | vtable slots | candidate |
+| FragTag monkey id | `gm+0xa8` (int, -1 none) | HUD `0x2647e8`, tag `OnTouch` `0x27af20` | candidate |
+| FragTag tag pickup pointer | `gm+0xb0` | `RespawnTag` `0x32f0c0` | candidate |
+| FragTag `RespawnTag` / tag spot pick / tag taken / kill scoring / make monkey (client) | `0x32f0c0` / `0x32e8d0` / `0x32f7c0` / `0x330030` / `0x32f710` | Ghidra | candidate |
+| `kexFragTagPickup::OnTouch` (slot 16) | `0x27af20` | monkey only | candidate |
+| `sv_fraglimit` cvar (-> `gm+0x1c`) | `.data` `0xba3650` | registration `0x11e90`, default `"20"` | candidate |
+| DM win check (frag limit, time) | `0x32c7f0` | Ghidra | candidate |
 | game mode byte (`sv_gamemode`) | `.data` `0xbb7c09` (`game+0x14129`) | `0x24db07` | candidate |
 | `SetViewport(kexPlayer*)` | `0x37aec0` | `r_verticalsplitscreen` | candidate |
 | `kexPlayLoop::Start` / `Draw` | `0x280500` / `0x280c40` | `g_pRenderView[pnum]` assert, view loop | candidate |

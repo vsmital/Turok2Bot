@@ -28,6 +28,30 @@ static void *game_mode(void)
 	return *(void **)(game() + GAME_MODE);
 }
 
+/* Frag Tag: the player who scores by touching the talisman, and the only one worth killing; -1 in other modes. */
+int t2b_monkey(void)
+{
+	void *gm = game_mode();
+
+	return gm && *(uintptr_t *)gm == (uintptr_t)T2B_VA(RVA_VT_GAMEMODE_FRAGTAG) ? *(int *)((uint8_t *)gm + GM_FT_MONKEY)
+	                                                                            : -1;
+}
+
+/* Where to head with no pickup in mind: the monkey goes for the talisman, everyone else for the nearest enemy
+ * (only the monkey in Frag Tag). */
+static int hunt_goal(int id, float out[3])
+{
+	uint8_t *tag;
+
+	if (t2b_monkey() != id)
+		return t2b_fight_hunt(id, out);
+	tag = *(uint8_t **)((uint8_t *)game_mode() + GM_FT_TAG);
+	if (!tag || tag[OBJ_REMOVED])
+		return 0;
+	memcpy(out, tag + ACT_ORIGIN, 12);
+	return 1;
+}
+
 /* Same team in a team game; the engine then blocks damage between them. */
 int t2b_teammates(int a, int b)
 {
@@ -167,7 +191,7 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 	memcpy(nv->prev_pos, pos, sizeof nv->prev_pos);
 	nv->prev_region = cur;
 	/* Chase an enemy that went out of sight to where it was last seen. */
-	if (!g_follow && t2b_fight_lost(id, chase)) {
+	if (!g_follow && t2b_fight_lost(id, chase) && t2b_monkey() != id) {
 		memcpy(nv->goal, chase, sizeof nv->goal);
 		if (replan(nv, cur)) {
 			nv->have_goal = 1;
@@ -190,12 +214,16 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 		return;
 	} else if (!nv->have_goal) {
 		float worth = 0.0f;
-		int item = 0, hunt = 0;
+		int item = 0, hunt = 0, monkey = t2b_monkey();
 
 		if (!fixed_goal(nv->goal)) {
-			item = t2b_item_goal(id, nv->skip_tic && n - nv->skip_tic < 600 ? nv->skip : NULL, nv->goal, &worth);
+			/* Frag Tag scores only at the talisman and on the monkey: hunt before pickups. */
+			hunt = monkey >= 0 && hunt_goal(id, nv->goal);
+			if (!hunt && monkey != id)
+				item = t2b_item_goal(id, nv->skip_tic && n - nv->skip_tic < 600 ? nv->skip : NULL, nv->goal, &worth);
 			/* No pickups lie in the level (Last Turok Standing): go after the nearest living enemy. */
-			hunt = !item && !t2b_item_count() && t2b_fight_hunt(id, nv->goal);
+			if (!hunt && !item)
+				hunt = !t2b_item_count() && hunt_goal(id, nv->goal);
 			if (!item && !hunt && !random_goal(nv->goal))
 				return; /* try another next tic */
 		}
@@ -219,7 +247,8 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 		        nv->path[nv->path_len - 1], dist2d(pos, nv->goal), nv->path_len);
 	}
 	/* A roaming bot turns aside for a pickup it now needs badly (hurt: health). */
-	if (!g_follow && nv->have_goal && !nv->item_goal && n % 120 == 60 && t2b_skill(id)->detours) {
+	if (!g_follow && nv->have_goal && !nv->item_goal && n % 120 == 60 && t2b_skill(id)->detours &&
+	    t2b_monkey() != id) {
 		float item[3], old[3], worth = 0.0f;
 
 		if (t2b_item_goal(id, nv->skip_tic && n - nv->skip_tic < 600 ? nv->skip : NULL, item, &worth) &&
@@ -228,6 +257,7 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 			memcpy(nv->goal, item, sizeof item);
 			if (replan(nv, cur)) {
 				nv->item_goal = 1;
+				nv->hunt = 0;
 				nv->goal_tic = n;
 				nv->detours++;
 				t2b_log("bot %d: detour to item worth %.0f at (%.0f %.0f %.0f), health %.0f", id, worth, item[0],
@@ -243,7 +273,7 @@ static void steer(int id, uint8_t *p, uint8_t *pup, unsigned n)
 	if (!g_follow && nv->have_goal && nv->hunt && n % 60 == 0) {
 		float to[3], old[3];
 
-		if (t2b_fight_hunt(id, to) && dist2d(to, nv->goal) > 256.0f) {
+		if (hunt_goal(id, to) && dist2d(to, nv->goal) > 256.0f) {
 			memcpy(old, nv->goal, sizeof old);
 			memcpy(nv->goal, to, sizeof to);
 			if (replan(nv, cur))
@@ -368,7 +398,8 @@ static void log_stats(int id, unsigned n)
 	float damage;
 
 	t2b_fight_stats(id, &shots, &damage);
-	t2b_log("bot %d: %u s: %u bursts, %.0f damage within 1 s of one", id, n / 60, shots, damage);
+	t2b_log("bot %d: %u s: %u bursts, %.0f damage within 1 s of one; score %d", id, n / 60, shots, damage,
+	        *(int *)(t2b_player(id) + PL_SCORE));
 	if (cur >= 0 && reach < 200)
 		t2b_nav_explain(cur);
 	if (n == 0 && GetEnvironmentVariableA("T2B_EXPLAIN", v, sizeof v))
@@ -563,7 +594,7 @@ void t2b_bots_tic(int in_map, int level_tic)
 
 	if (g_auto < 0)
 		g_auto = GetEnvironmentVariableA("T2B_BOTS", v, sizeof v) ? atoi(v) : t2b_config_int("bots", "count", 0);
-	static int round = -1;
+	static int round = -1, monkey = -2;
 	void *gm;
 
 	if (in_map && level_tic >= 240 && level_tic <= 1800 && level_tic % 300 == 240)
@@ -577,6 +608,16 @@ void t2b_bots_tic(int in_map, int level_tic)
 			g_nav[id].have_goal = 0;
 		}
 		t2b_log("last turok standing: round %s at level tic %d", round ? "started" : "over", level_tic);
+	}
+	if (in_map && t2b_monkey() != monkey) {
+		monkey = t2b_monkey();
+		/* Becoming or ceasing to be the monkey respawns that player elsewhere. */
+		for (int id = 0; id < MAX_PLAYERS; id++) {
+			g_nav[id].prev_region = -1;
+			g_nav[id].have_goal = 0;
+		}
+		if (monkey >= 0)
+			t2b_log("frag tag: player %d is the monkey at level tic %d", monkey, level_tic);
 	}
 	if (!in_map || g_added >= g_auto || level_tic < 300 || level_tic % 60)
 		return;

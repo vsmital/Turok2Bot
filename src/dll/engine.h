@@ -45,6 +45,7 @@
 #define PL_PUPPET 0x118 /* kexPuppet * */
 #define PL_PRESENT 0x3a2 /* uint8 */
 #define PL_TEAM 0x190 /* int: -1 none, 0 red, 1 blue */
+#define PL_SCORE 0x390 /* int: frags, or Frag Tag points */
 #define PL_WEAPONS 0x198 /* weapon entries, one per weaponInfo def */
 #define PL_WEAPON_COUNT 0x1a4
 #define PL_WEAPON 0x1b0 /* int: current weapon index */
@@ -72,6 +73,9 @@
 #define GM_IS_TEAM_GAME 36 /* kexGameMode vfunc bool (gm): TDM only */
 #define RVA_VT_GAMEMODE_LMS 0x8ab9f0u
 #define GM_LMS_ROUND 0x48 /* u8: a round is in progress */
+#define RVA_VT_GAMEMODE_FRAGTAG 0x8ab558u
+#define GM_FT_MONKEY 0xa8 /* int: player id of the monkey, -1 none */
+#define GM_FT_TAG 0xb0 /* kexFragTagPickup *: the talisman */
 
 /* Multiplayer lobby (Documentation/engine/players.md#split-screen-players-in-network-games) */
 #define RVA_MULTI_MANAGER 0xc65b08u /* kexMultiplayerManager * */
@@ -167,6 +171,7 @@ int t2b_fight(int id, uint8_t *p, uint8_t *pup, unsigned n);
 void t2b_fight_reset(int id);
 int t2b_teammates(int a, int b);
 int t2b_fight_hunt(int id, float out[3]);
+int t2b_monkey(void);
 int t2b_fight_recent(int id, unsigned n);
 int t2b_fight_lost(int id, float out[3]);
 void t2b_fight_weapon(int id, uint8_t *p, unsigned n);
