@@ -121,12 +121,16 @@ Lobby driver vtables (`kexMultiplayerLobbyDriver`, 39 slots): `localLobbyDriver`
 | The game tick `0x247700` flushes each `kexPlayer`'s reliable buffer (`0x37cca0`, to its `+0x280` lobby entry) for ids 0-15 | Ghidra | candidate |
 | `sv_maxplayers` cvar at `.data` `0xba35d0` (change handler `0x240690`); `kexmultiplayer maxplayers`; LAN limit `driver+0xc0`. No splitscreen check found in the add path; the only splitscreen refusal string is spectating (`0x3770e0`) | strings, xref | candidate |
 
+| Firing the join ourselves on a LAN host: `0xfc530(0xa26c0(), 0, entries[count-1])` (as `localLobbyDriver` slot 1 does at `0xfbdfd`: `rcx` listener map, `edx` 0, `r8` the entry's `kexSharedPtr *`) runs `OnLobbyPlayerJoined`'s local branch: the slot becomes present; `gameMode->vfunc[20]` then spawns it. 3 bots played 3 minutes in a LAN game (run 2026-12-08, `src/dll/bots.c` `join_local`) | disasm `0xfbdf0..0xfbe0e`; run | confirmed |
+| Message 7 for a host-local player: `0x269250(0x26a3c0(player))` (one argument, the message buffer `0xb0fee8` that `0x26a3c0` fills and returns) ran without error with no client connected; what a client does with it is untested | Ghidra `0x268630` tail; run 2026-12-08 | candidate |
+| A remote joiner takes the first free player id, while a local entry always takes id = localnum, so a bot added after a remote joiner took that id would overwrite it; bots refuse to add then | Ghidra `0x268630` | candidate |
+
 Consequence: a host's mid-match `addlocalplayer` in a LAN game creates a host lobby entry that no client hears about and fires no event 0, so the host has no `kexPlayer` for it unless the caller makes one (run 2026-12-08); unverified beyond that: in either driver remote clients get no message 7, so they have no `kexPlayer` (name, scoreboard) for it. Clients that join later get it through the welcome list and the message-7 loop over present ids. The puppet may still reach clients as a NetObj in the snapshot. In PlayFab the add needs a PlayFab-authenticated user for the slot and a failure takes the lobby down.
 
 ## Open
 
 - Whether a puppet whose `kexPlayer` is absent on a client is drawn there from the snapshot; whether `0x274130` skips NetObjs of puppets in state 0.
-- Whether the host can send message 7 for a host-local id itself (call `0x26a3c0` + `0x269250` after making it present) and clients accept it (`0x26e650` takes any id; it sets local mapping only for the client's own local entries).
+- Whether clients accept message 7 for a host-local id (`0x26e650` takes any id; it sets local mapping only for the client's own local entries): needs a second machine.
 - What PlayFab entity `user_svc` gives a secondary split-screen slot on Steam (guest / custom id?).
 - Whether gameplay (input, HUD, `IsLocalPlayer`) needs the active flag for a local player whose view we suppress; how a player with `+0x3a2` but no local flag reads input (see [input.md](input.md)).
 - Whether the next map in the same match re-runs `SetupLocalPlayers` (it does not run on `kexPlayLoop::Start`); so a mid-match `addlocalplayer` player may come back without a view, which suits bots.

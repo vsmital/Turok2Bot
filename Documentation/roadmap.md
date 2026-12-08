@@ -34,7 +34,7 @@ Only the user accepts a milestone. A lot is done when its check has run, not whe
 
 State 2026-12-07: P2 done (join through `gameMode->vfunc[20]`), P3 walks, turns and fires (melee; jump not yet tried), P4 holds without extra work (no input-active flag, no view). Details in [players](engine/players.md#player-tick-host).
 
-P5 (2026-12-08): hosting a LAN game alone, a bot added mid-match never becomes a player (the LAN driver fires no join event), and static reading shows remote clients are never sent the player-joined message for host-local players, while the per-tic snapshot may still carry its puppet ([players](engine/players.md#split-screen-players-in-network-games)). Online (PlayFab) adds need an authenticated PlayFab user per slot. Next: make the bot a player on the host ourselves and send the join message, then check with a second machine.
+P5 (2026-12-08): hosting a LAN game alone, a bot added mid-match never becomes a player (the LAN driver fires no join event), and static reading shows remote clients are never sent the player-joined message for host-local players, while the per-tic snapshot may still carry its puppet ([players](engine/players.md#split-screen-players-in-network-games)). Online (PlayFab) adds need an authenticated PlayFab user per slot. Bots now join LAN games: the host fires the lobby join the LAN driver skips, spawns the bot and sends clients the player-joined message; 3 bots played 3 minutes in a solo LAN game. Open: a second machine to check what a client sees; PlayFab lobbies; player ids taken by remote joiners.
 
 P5 decides the fallback: if extra local players cannot join hosted network games, bots must become fake network clients, a much larger job.
 

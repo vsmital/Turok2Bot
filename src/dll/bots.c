@@ -424,6 +424,38 @@ int t2b_bots_init(void)
 	                       (void **)&g_orig_is_local_id);
 }
 
+/* Network hosts: the LAN driver fires no join for a mid-match local player, so do what the local driver does. */
+static void join_local(int slot)
+{
+	uint8_t *mgr = *(uint8_t **)T2B_VA(RVA_MULTI_MANAGER), *drv, *lp;
+	void **sp;
+	int n;
+
+	if (!mgr || !(drv = *(uint8_t **)(mgr + MGR_DRIVER)) || *(int *)(mgr + MGR_STATE) != 2 ||
+	    *(uintptr_t *)drv == (uintptr_t)T2B_VA(RVA_VT_LOCAL_DRIVER) || (n = *(int *)(drv + DRV_ENTRY_COUNT)) < 1)
+		return;
+	sp = (*(void ***)(drv + DRV_ENTRIES))[n - 1];
+	lp = sp ? *(uint8_t **)sp : NULL;
+	if (!lp || !lp[LP_IS_LOCAL] || *(int *)(lp + LP_LOCALNUM) != slot) {
+		t2b_log("bot add: no lobby entry for slot %d", slot);
+		return;
+	}
+	((void (*)(void *, int, void *))T2B_VA(RVA_LOBBY_FIRE))(((void *(*)(void))T2B_VA(RVA_LOBBY_LISTENERS))(), 0, sp);
+	t2b_log("bot add: fired lobby join for slot %d", slot);
+}
+
+/* Tell remote clients about a host-local player, as the host does for a remote joiner. */
+static void announce(uint8_t *p, int slot)
+{
+	uint8_t *mgr = *(uint8_t **)T2B_VA(RVA_MULTI_MANAGER), *drv;
+
+	if (!mgr || !(drv = *(uint8_t **)(mgr + MGR_DRIVER)) ||
+	    *(uintptr_t *)drv == (uintptr_t)T2B_VA(RVA_VT_LOCAL_DRIVER))
+		return;
+	((void (*)(void *))T2B_VA(RVA_BROADCAST))(((void *(*)(void *))T2B_VA(RVA_MSG_PLAYER_JOINED))(p));
+	t2b_log("bot add: announced player %d to clients", slot);
+}
+
 int t2b_bot_add(void)
 {
 	int slot = t2b_count_local_users();
@@ -440,12 +472,20 @@ int t2b_bot_add(void)
 		t2b_log("bot add: no free local slot (%d in use)", slot);
 		return g_added;
 	}
-	t2b_add_local_player();
 	p = t2b_player(slot);
+	if (*(uint8_t *)(p + PL_PRESENT)) {
+		/* A remote joiner takes the first free id; a local player always takes id = localnum. */
+		t2b_log("bot add: player id %d is taken; no more adds", slot);
+		g_auto = 0;
+		return g_added;
+	}
+	t2b_add_local_player();
+	if (!*(uint8_t *)(p + PL_PRESENT))
+		join_local(slot);
 	t2b_log("bot add: slot %d present %d state %d puppet %p", slot, *(uint8_t *)(p + PL_PRESENT),
 	        *(int *)(p + PL_STATE), *(void **)(p + PL_PUPPET));
 	if (!*(uint8_t *)(p + PL_PRESENT)) {
-		/* LAN and online lobbies add no player mid-match (Documentation/engine/players.md). */
+		/* PlayFab adds need a PlayFab user per slot (Documentation/engine/players.md). */
 		t2b_log("bot add: slot %d did not join; no more adds", slot);
 		g_auto = 0;
 		return g_added;
@@ -458,6 +498,7 @@ int t2b_bot_add(void)
 		t2b_log("bot add: game mode %p joined %d: state %d puppet %p", gm, slot,
 		        *(int *)(p + PL_STATE), *(void **)(p + PL_PUPPET));
 	}
+	announce(p, slot);
 	return ++g_added;
 }
 

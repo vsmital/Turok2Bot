@@ -69,6 +69,20 @@
 #define RVA_VT_GAMEMODE_SP 0x8acd40u
 #define GM_PLAYER_JOINED 20 /* kexGameMode vfunc (gm, id): what a remote joiner gets */
 
+/* Multiplayer lobby (Documentation/engine/players.md#split-screen-players-in-network-games) */
+#define RVA_MULTI_MANAGER 0xc65b08u /* kexMultiplayerManager * */
+#define MGR_STATE 0x4c /* int: 2 in game */
+#define MGR_DRIVER 0x110 /* kexMultiplayerLobbyDriver * */
+#define RVA_VT_LOCAL_DRIVER 0x84ebb0u
+#define DRV_ENTRIES 0x20 /* kexSharedPtr<lobbyPlayer_s> **, count at +0x2c */
+#define DRV_ENTRY_COUNT 0x2c
+#define LP_LOCALNUM 0x40 /* int */
+#define LP_IS_LOCAL 0x44 /* u8 */
+#define RVA_LOBBY_LISTENERS 0xa26c0u /* map *(void): lobby-player listeners */
+#define RVA_LOBBY_FIRE 0xfc530u /* void (map, int type, kexSharedPtr<lobbyPlayer_s> *): type 0 joined */
+#define RVA_MSG_PLAYER_JOINED 0x26a3c0u /* msg *(kexPlayer *): message 7, host only */
+#define RVA_BROADCAST 0x269250u /* void (msg *): to every remote main connection */
+
 /* Pathfinder (Documentation/engine/ai.md) */
 #define RVA_PF_CTOR 0x2d1ee0u /* void (pf) */
 #define RVA_PF_DTOR 0x2d1f90u /* void (pf) */
