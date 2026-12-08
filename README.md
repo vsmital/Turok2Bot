@@ -82,6 +82,17 @@ Each level's defaults:
 | 4 | 0.25 | 1.7 | 14 | 7 | 300 | 1 | 1 | 1 |
 | 5 | 0.10 | 0.8 | 17 | 6 | 360 | 1 | 1 | 1 |
 
+## Custom levels
+
+`tools/t2map.py` builds a level from a layout in `maps/` (platforms on a grid over a deadly void, jump pads, spawns, pickups, the game's own textures) into a pak under `out/maps/`:
+
+```
+python tools/t2map.py maps/skyshrine.py
+build/turok2bot-launch.exe -file D:/turok2bot/out/maps/skyshrine.kpf
+```
+
+The level is last in the lobby's map list. Formats: [formats](Documentation/engine/formats.md#levels).
+
 ## More
 
 - [Getting started](Documentation/getting_started.md): analysis tools and game build snapshots

@@ -4,7 +4,7 @@ Build 22373491. How `kexEnemyAIComponent` finds and follows a route through the 
 
 ## Regions
 
-A level's walkable space is a mesh of **triangles** (regions), held by the static world object `g_world` (`kexWorldLocal`, `.data` `0xb145a0`): regions at `world+0x68` (stride 0x188), count `world+0x74`, region sets at `world+0x50` (stride 0x60), vertices at `world+0x38` (stride 0x10). Built by the region loader `0x2b3250` from the map file's 16-byte records (set index, flags, 3 vertex indices, 3 neighbour indices).
+A level's walkable space is a mesh of **triangles** (regions), held by the static world object `g_world` (`kexWorldLocal`, `.data` `0xb145a0`): regions at `world+0x68` (stride 0x188), count `world+0x74`, region sets at `world+0x50` (stride 0x60), vertices at `world+0x38` (stride 0x10). Built by the region loader `0x2b3250` from the map file's 18-byte records (set index, flags, 3 vertex indices, 3 neighbour indices; [formats](formats.md#levels)).
 
 | Region off | Type | Meaning |
 |---|---|---|
