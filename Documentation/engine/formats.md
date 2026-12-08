@@ -37,7 +37,7 @@ A `.map` starts with a u32 section count (9 in every shipped map) and as many u3
 
 ## Editor and mod paks
 
-- `kexstudio` (console) opens the Kex Editor (Agar GUI): actor, region and mesh edit modes, a model picker over the pak's static meshes, region drawing from vertices, grid snap, rebuild lighting, lightmap and reject. Its file dialog filters "Kex Turok 2 EX Map Files"; it has no mesh import, so new shapes need new `.staticmesh` files.
+- `kexstudio` (console, from the main menu, 2026-12-08) opens the Kex Editor: tabs Level, Texture Set, Model, Animation and Particle Editor; File has only New, Open, Save and Exit, and where Save writes is open. Actor, region and mesh edit modes, a model picker over the pak's static meshes, region drawing from vertices, grid snap, rebuild lighting, lightmap and reject. Its file dialog filters "Kex Turok 2 EX Map Files"; it has no mesh import, so new shapes need new `.staticmesh` files.
 - The pak loader (0x857b0) loads every `-file <name>.kpf` argument, then the `.kpf` files under `mods/`. A pak given with `-file` keeps a custom level out of the install directory; whether it takes an absolute path is open.
 
 ## Script API
