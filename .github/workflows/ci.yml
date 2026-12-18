@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  # Other branches build on demand (Run workflow) or through a pull request.
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: windows-x64 / Release
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up MSVC x64
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Package
+        shell: pwsh
+        run: |
+          # A tag names the release (v1.2.3 -> 1.2.3); any other build is named by its commit.
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME -replace '^v', '' } else { $env:GITHUB_SHA.Substring(0, 8) }
+          $name = "turok2bot-$version-windows-x64"
+          $stage = "build/dist/$name"
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item build/turok2bot.dll, build/turok2bot-launch.exe, README.md, LICENSE, NOTICE.md $stage
+          Compress-Archive -Path "$stage/*" -DestinationPath "build/dist/$name.zip"
+          New-Item -ItemType Directory -Force build/symbols | Out-Null
+          Copy-Item build/turok2bot.pdb, build/turok2bot-launch.pdb build/symbols
+
+      - name: Upload build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: turok2bot-windows-x64-${{ github.sha }}
+          path: build/dist/turok2bot-*.zip
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+      # Debug symbols for crash dumps; kept out of releases, whose download pattern matches only turok2bot-* artifacts.
+      - name: Upload symbols
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: symbols-windows-x64-${{ github.sha }}
+          path: build/symbols
+          if-no-files-found: error
+          retention-days: 90
+
+  release:
+    name: GitHub release
+    if: github.ref_type == 'tag'
+    needs: [build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: turok2bot-*-${{ github.sha }}
+          path: dist
+          merge-multiple: true
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ls -l dist
+          files=()
+          for f in dist/*; do if [ -f "$f" ]; then files+=("$f"); fi; done
+          # A release drafted or published by hand for this tag keeps its text.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+            exit 0
+          fi
+          # 0.x versions and suffixed tags (v1.0.0-rc.1) are pre-releases.
+          prerelease=()
+          case "$TAG" in v0.*|v*-*) prerelease=(--prerelease) ;; esac
+          gh release create "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" \
+            --title "turok2bot ${TAG#v}" --generate-notes "${prerelease[@]}"
